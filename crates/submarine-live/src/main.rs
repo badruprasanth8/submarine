@@ -1,0 +1,668 @@
+use anyhow::{Result, anyhow};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
+use submarine_core::{
+    FixedOutputSincResampler, IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware,
+    fit_enrollment_sample, read_wav, recommend_runtime_plan, resolve_available_chunk_file,
+};
+
+const MAX_DRIFT_CORRECTION_PPM: f64 = 5_000.0;
+
+struct QueueDrift {
+    target_seconds: f64,
+    filtered_error: f64,
+    integral_ppm: f64,
+    correction_ppm: f64,
+}
+
+impl QueueDrift {
+    fn new(target_samples: usize, output_rate: u32) -> Self {
+        Self {
+            target_seconds: target_samples as f64 / output_rate as f64,
+            filtered_error: 0.0,
+            integral_ppm: 0.0,
+            correction_ppm: 0.0,
+        }
+    }
+
+    fn correction(&self) -> f64 {
+        self.correction_ppm
+    }
+
+    fn update(&mut self, queued: usize, output_rate: u32, elapsed_seconds: f64) -> f64 {
+        let error = queued as f64 / output_rate as f64 - self.target_seconds;
+        let alpha = elapsed_seconds / (2.0 + elapsed_seconds);
+        self.filtered_error += alpha * (error - self.filtered_error);
+        self.integral_ppm = (self.integral_ppm + 700.0 * self.filtered_error * elapsed_seconds)
+            .clamp(-MAX_DRIFT_CORRECTION_PPM, MAX_DRIFT_CORRECTION_PPM);
+        let desired = (50_000.0 * self.filtered_error + self.integral_ppm)
+            .clamp(-MAX_DRIFT_CORRECTION_PPM, MAX_DRIFT_CORRECTION_PPM);
+        let limit = (100.0 * elapsed_seconds).max(0.1);
+        self.correction_ppm += (desired - self.correction_ppm).clamp(-limit, limit);
+        self.correction_ppm
+    }
+}
+
+fn probe_typed_stream<T: SizedSample>(
+    device: &cpal::Device,
+    input: bool,
+    config: &cpal::StreamConfig,
+) -> bool {
+    let result = if input {
+        device.build_input_stream(config, |_: &[T], _| {}, |_| {}, None)
+    } else {
+        device.build_output_stream(config, |_: &mut [T], _| {}, |_| {}, None)
+    };
+    result.is_ok()
+}
+
+fn probe_stream_config(
+    device: &cpal::Device,
+    input: bool,
+    config: &cpal::StreamConfig,
+    format: SampleFormat,
+) -> bool {
+    match format {
+        SampleFormat::F32 => probe_typed_stream::<f32>(device, input, config),
+        SampleFormat::I16 => probe_typed_stream::<i16>(device, input, config),
+        SampleFormat::U16 => probe_typed_stream::<u16>(device, input, config),
+        _ => true,
+    }
+}
+
+fn choose_config(
+    device: &cpal::Device,
+    input: bool,
+    desired_rate: u32,
+    buffer_ms: usize,
+) -> Result<(cpal::StreamConfig, SampleFormat)> {
+    let configs: Vec<_> = if input {
+        device.supported_input_configs()?.collect()
+    } else {
+        device.supported_output_configs()?.collect()
+    };
+    let chosen = configs
+        .into_iter()
+        .filter(|config| {
+            config.min_sample_rate().0 <= desired_rate && config.max_sample_rate().0 >= desired_rate
+        })
+        .min_by_key(|config| {
+            (
+                usize::from(config.channels() != 1),
+                usize::from(config.sample_format() != SampleFormat::F32),
+            )
+        });
+    let (chosen, supported_buffer) = if let Some(chosen) = chosen {
+        let supported_buffer = *chosen.buffer_size();
+        (
+            chosen.with_sample_rate(cpal::SampleRate(desired_rate)),
+            supported_buffer,
+        )
+    } else if input {
+        (
+            device.default_input_config()?,
+            cpal::SupportedBufferSize::Unknown,
+        )
+    } else {
+        (
+            device.default_output_config()?,
+            cpal::SupportedBufferSize::Unknown,
+        )
+    };
+    let mut stream_config = chosen.config();
+    if buffer_ms > 0 {
+        let desired = (stream_config.sample_rate.0 as usize * buffer_ms / 1000).max(1) as u32;
+        let frames = match supported_buffer {
+            cpal::SupportedBufferSize::Range { min, max } => desired.clamp(min, max),
+            cpal::SupportedBufferSize::Unknown => desired,
+        };
+        stream_config.buffer_size = cpal::BufferSize::Fixed(frames);
+        if !probe_stream_config(device, input, &stream_config, chosen.sample_format()) {
+            stream_config.buffer_size = cpal::BufferSize::Default;
+        }
+    }
+    Ok((stream_config, chosen.sample_format()))
+}
+
+fn build_input<T: SizedSample>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut producer: rtrb::Producer<f32>,
+    dropped: Arc<AtomicU64>,
+) -> Result<cpal::Stream>
+where
+    f32: FromSample<T>,
+{
+    let channels = config.channels as usize;
+    let mut mono = [0.0f32; 2048];
+    Ok(device.build_input_stream(
+        config,
+        move |data: &[T], _| {
+            for block in data.chunks(channels * mono.len()) {
+                let mut count = 0usize;
+                for frame in block.chunks_exact(channels) {
+                    mono[count] = frame
+                        .iter()
+                        .map(|sample| f32::from_sample(*sample))
+                        .sum::<f32>()
+                        / channels as f32;
+                    count += 1;
+                }
+                for &sample in &mono[..count] {
+                    if producer.push(sample).is_err() {
+                        dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        },
+        move |error| eprintln!("input stream error: {error}"),
+        None,
+    )?)
+}
+
+#[derive(Clone)]
+struct OutputStats {
+    underruns: Arc<AtomicU64>,
+    stale_drops: Arc<AtomicU64>,
+    callback_frames: Arc<AtomicU64>,
+    consumed_frames: Arc<AtomicU64>,
+    first_underrun_frame: Arc<AtomicU64>,
+    last_underrun_frame: Arc<AtomicU64>,
+}
+
+impl OutputStats {
+    fn new() -> Self {
+        Self {
+            underruns: Arc::new(AtomicU64::new(0)),
+            stale_drops: Arc::new(AtomicU64::new(0)),
+            callback_frames: Arc::new(AtomicU64::new(0)),
+            consumed_frames: Arc::new(AtomicU64::new(0)),
+            first_underrun_frame: Arc::new(AtomicU64::new(u64::MAX)),
+            last_underrun_frame: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+fn build_output<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut consumer: rtrb::Consumer<f32>,
+    stats: OutputStats,
+    output_started: Arc<AtomicBool>,
+    prefill: usize,
+) -> Result<cpal::Stream> {
+    let channels = config.channels as usize;
+    Ok(device.build_output_stream(
+        config,
+        move |data: &mut [T], _| {
+            if !output_started.load(Ordering::Acquire) {
+                let queued = consumer.slots();
+                if queued >= prefill {
+                    output_started.store(true, Ordering::Release);
+                } else {
+                    stats
+                        .callback_frames
+                        .fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
+                    for sample in data.iter_mut() {
+                        *sample = T::from_sample(0.0f32);
+                    }
+                    return;
+                }
+            }
+            let callback_frames_len = data.len() / channels;
+            let max_queued = prefill
+                .saturating_mul(3)
+                .max(prefill.saturating_add(callback_frames_len));
+            let mut stale = consumer.slots().saturating_sub(max_queued);
+            while stale > 0 {
+                let count = stale.min(4096);
+                let Ok(chunk) = consumer.read_chunk(count) else {
+                    break;
+                };
+                let (first, second) = chunk.as_slices();
+                let dropped = first.len() + second.len();
+                chunk.commit_all();
+                stats
+                    .stale_drops
+                    .fetch_add(dropped as u64, Ordering::Relaxed);
+                stale = stale.saturating_sub(dropped);
+            }
+            for frame in data.chunks_mut(channels) {
+                let frame_number = stats.callback_frames.fetch_add(1, Ordering::Relaxed) + 1;
+                let sample = match consumer.pop() {
+                    Ok(sample) => {
+                        stats.consumed_frames.fetch_add(1, Ordering::Relaxed);
+                        sample
+                    }
+                    Err(_) => {
+                        if output_started.load(Ordering::Acquire) {
+                            stats.underruns.fetch_add(1, Ordering::Relaxed);
+                            stats
+                                .first_underrun_frame
+                                .fetch_min(frame_number, Ordering::Relaxed);
+                            stats
+                                .last_underrun_frame
+                                .fetch_max(frame_number, Ordering::Relaxed);
+                        }
+                        output_started.store(false, Ordering::Release);
+                        0.0
+                    }
+                };
+                for output in frame {
+                    *output = T::from_sample(sample.clamp(-1.0, 1.0));
+                }
+            }
+        },
+        move |error| eprintln!("output stream error: {error}"),
+        None,
+    )?)
+}
+
+fn push_output(producer: &mut rtrb::Producer<f32>, samples: &[f32]) -> usize {
+    let mut offset = 0usize;
+    let mut dropped = 0usize;
+    while offset < samples.len() {
+        let available = producer.slots();
+        if available == 0 {
+            dropped += samples.len() - offset;
+            break;
+        }
+        let count = available.min(samples.len() - offset);
+        match producer.write_chunk(count) {
+            Ok(mut chunk) => {
+                let (first, second) = chunk.as_mut_slices();
+                first.copy_from_slice(&samples[offset..offset + first.len()]);
+                second.copy_from_slice(
+                    &samples[offset + first.len()..offset + first.len() + second.len()],
+                );
+                chunk.commit_all();
+                offset += count;
+            }
+            Err(_) => {
+                dropped += samples.len() - offset;
+                break;
+            }
+        }
+    }
+    dropped
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let enrollment_path = args
+        .get(1)
+        .map(String::as_str)
+        .unwrap_or("target_enroll.wav");
+    let seconds: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let input_source = args
+        .get(3)
+        .map(String::as_str)
+        .unwrap_or("fake_mic_feed.monitor");
+    let output_sink = args.get(4).map(String::as_str).unwrap_or("clearvoice_feed");
+    let hardware = detect_hardware();
+    let plan = recommend_runtime_plan(&hardware);
+    let frame_ms: usize = std::env::var("FRAME_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(plan.frame_ms);
+    let prefill_ms: usize = std::env::var("PREFILL_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(frame_ms * 2);
+
+    if input_source != "default" {
+        unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
+    }
+    let host = cpal::default_host();
+    let pulse_input = host
+        .input_devices()?
+        .find(|device| device.name().is_ok_and(|name| name == "pulse"));
+    let input_device = match (pulse_input, input_source) {
+        (Some(device), _) => device,
+        (None, "default") => host
+            .default_input_device()
+            .ok_or_else(|| anyhow!("no input device"))?,
+        (None, name) => {
+            return Err(anyhow!(
+                "named input route '{name}' requires the PulseAudio/PipeWire 'pulse' input device"
+            ));
+        }
+    };
+
+    if output_sink != "default" {
+        unsafe { std::env::set_var("PULSE_SINK", output_sink) };
+    }
+    let output_host = cpal::default_host();
+    let pulse_output = output_host
+        .output_devices()?
+        .find(|device| device.name().is_ok_and(|name| name == "pulse"));
+    let output_device = match (pulse_output, output_sink) {
+        (Some(device), _) => device,
+        (None, "default") => output_host
+            .default_output_device()
+            .ok_or_else(|| anyhow!("no output device"))?,
+        (None, name) => {
+            return Err(anyhow!(
+                "named output route '{name}' requires the PulseAudio/PipeWire 'pulse' output device"
+            ));
+        }
+    };
+
+    let input_buffer_ms: usize = std::env::var("INPUT_BUFFER_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(frame_ms);
+    let output_buffer_ms: usize = std::env::var("OUTPUT_BUFFER_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(frame_ms);
+    let input_device_rate: u32 = std::env::var("INPUT_DEVICE_RATE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(48_000);
+    let (input_config, input_format) =
+        choose_config(&input_device, true, input_device_rate, input_buffer_ms)?;
+    let (output_config, output_format) =
+        choose_config(&output_device, false, 48_000, output_buffer_ms)?;
+    println!(
+        "input={} {:?} format={:?}",
+        input_device.name().unwrap_or_default(),
+        input_config,
+        input_format
+    );
+    println!(
+        "output={} {:?} format={:?}",
+        output_device.name().unwrap_or_default(),
+        output_config,
+        output_format
+    );
+
+    let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
+    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
+    let chunk_file = std::env::var("CHUNK_FILE")
+        .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));
+    let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(plan.inference_threads);
+    println!(
+        "runtime_plan={} chunk_file={} frame_ms={} threads={} reason={}",
+        plan.tier.as_str(),
+        chunk_file,
+        frame_ms,
+        inference_threads,
+        plan.reason
+    );
+    let mut model = VoxLock::load(
+        Path::new(&dylib),
+        Path::new(&model_dir),
+        &chunk_file,
+        inference_threads,
+    )?;
+    let enrollment_audio = read_wav(Path::new(enrollment_path))?;
+    let enrollment = fit_enrollment_sample(&enrollment_audio)?;
+    let stream = IsolationStream::new(&mut model, &enrollment)?;
+
+    let input_rate = input_config.sample_rate.0;
+    let output_rate = output_config.sample_rate.0;
+    let (input_tx, mut input_rx) = rtrb::RingBuffer::<f32>::new((input_rate * 2) as usize);
+    let output_capacity = (output_rate * 2) as usize;
+    let (mut output_tx, output_rx) = rtrb::RingBuffer::<f32>::new(output_capacity);
+    let prefill = output_rate as usize * prefill_ms / 1000;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let output_started = Arc::new(AtomicBool::new(false));
+    let input_dropped = Arc::new(AtomicU64::new(0));
+    let worker_stop = stop.clone();
+    let worker_input_dropped = input_dropped.clone();
+    let worker = thread::spawn(move || -> Result<_> {
+        let mut model = model;
+        let mut stream = stream;
+        let frame = SAMPLE_RATE * frame_ms / 1000;
+        let mut input_resampler =
+            FixedOutputSincResampler::new(input_rate, SAMPLE_RATE as u32, frame)?;
+        let output_resample_ms: usize = std::env::var("OUTPUT_RESAMPLE_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(5);
+        let output_frame = (output_rate as usize * output_resample_ms / 1000).max(4);
+        let mut output_resampler =
+            FixedOutputSincResampler::new(SAMPLE_RATE as u32, output_rate, output_frame)?;
+        let mut drift = QueueDrift::new(
+            prefill + output_rate as usize * frame_ms / 2000,
+            output_rate,
+        );
+        let mut input_scratch = Vec::with_capacity(4096);
+        let mut converted = Vec::with_capacity(4096);
+        let mut frame_input = Vec::with_capacity(frame * 4);
+        let mut rendered_output = Vec::with_capacity(frame * 8);
+        let mut processed_samples = 0u64;
+        let mut output_dropped = 0u64;
+        let mut saw_rendered_output = false;
+        let mut queue_observations = 0u64;
+        let mut queue_sum = 0u64;
+        let mut queue_min = usize::MAX;
+        let mut queue_max = 0usize;
+        let input_read_chunk = (input_rate as usize * frame_ms / 1000).max(1);
+        let max_input_backlog = input_rate as usize
+            * std::env::var("INPUT_BACKLOG_MS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(120usize)
+            / 1000;
+
+        while !worker_stop.load(Ordering::Acquire) {
+            let available = input_rx.slots();
+            if available == 0 {
+                thread::park_timeout(Duration::from_millis(1));
+                continue;
+            }
+            let mut stale = available.saturating_sub(max_input_backlog);
+            while stale > 0 {
+                let count = stale.min(4096);
+                let Ok(chunk) = input_rx.read_chunk(count) else {
+                    break;
+                };
+                let (first, second) = chunk.as_slices();
+                let dropped = first.len() + second.len();
+                chunk.commit_all();
+                worker_input_dropped.fetch_add(dropped as u64, Ordering::Relaxed);
+                stale = stale.saturating_sub(dropped);
+            }
+            let count = input_rx.slots().min(input_read_chunk);
+            let Ok(chunk) = input_rx.read_chunk(count) else {
+                thread::park_timeout(Duration::from_millis(1));
+                continue;
+            };
+            input_scratch.clear();
+            {
+                let (first, second) = chunk.as_slices();
+                input_scratch.extend_from_slice(first);
+                input_scratch.extend_from_slice(second);
+            }
+            chunk.commit_all();
+
+            converted.clear();
+            input_resampler.process(&input_scratch, &mut converted)?;
+            frame_input.extend_from_slice(&converted);
+
+            while frame_input.len() >= frame {
+                let input_frame: Vec<f32> = frame_input.drain(..frame).collect();
+                let rendered = stream.push(&mut model, &input_frame, 100)?;
+                processed_samples += frame as u64;
+                rendered_output.clear();
+                output_resampler.process(&rendered, &mut rendered_output)?;
+                output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
+                saw_rendered_output |= !rendered_output.is_empty();
+                let queued = output_capacity.saturating_sub(output_tx.slots());
+                if saw_rendered_output {
+                    queue_observations += 1;
+                    queue_sum += queued as u64;
+                    queue_min = queue_min.min(queued);
+                    queue_max = queue_max.max(queued);
+                }
+                let ppm = drift.update(
+                    queued,
+                    output_rate,
+                    rendered.len() as f64 / SAMPLE_RATE as f64,
+                );
+                output_resampler.set_correction_ppm(ppm);
+            }
+        }
+        Ok((
+            stream,
+            processed_samples,
+            output_dropped,
+            queue_observations,
+            queue_sum,
+            queue_min,
+            queue_max,
+            drift.correction(),
+        ))
+    });
+
+    let output_stats = OutputStats::new();
+    let input_stream = match input_format {
+        SampleFormat::F32 => build_input::<f32>(
+            &input_device,
+            &input_config,
+            input_tx,
+            input_dropped.clone(),
+        )?,
+        SampleFormat::I16 => build_input::<i16>(
+            &input_device,
+            &input_config,
+            input_tx,
+            input_dropped.clone(),
+        )?,
+        SampleFormat::U16 => build_input::<u16>(
+            &input_device,
+            &input_config,
+            input_tx,
+            input_dropped.clone(),
+        )?,
+        format => return Err(anyhow!("unsupported input format {format:?}")),
+    };
+    let output_stream = match output_format {
+        SampleFormat::F32 => build_output::<f32>(
+            &output_device,
+            &output_config,
+            output_rx,
+            output_stats.clone(),
+            output_started.clone(),
+            prefill,
+        )?,
+        SampleFormat::I16 => build_output::<i16>(
+            &output_device,
+            &output_config,
+            output_rx,
+            output_stats.clone(),
+            output_started.clone(),
+            prefill,
+        )?,
+        SampleFormat::U16 => build_output::<u16>(
+            &output_device,
+            &output_config,
+            output_rx,
+            output_stats.clone(),
+            output_started.clone(),
+            prefill,
+        )?,
+        format => return Err(anyhow!("unsupported output format {format:?}")),
+    };
+
+    input_stream.play()?;
+    output_stream.play()?;
+    println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
+    thread::sleep(Duration::from_secs(seconds));
+    stop.store(true, Ordering::Release);
+    drop(input_stream);
+    drop(output_stream);
+    let (
+        stream,
+        processed_samples,
+        output_dropped,
+        queue_observations,
+        queue_sum,
+        queue_min,
+        queue_max,
+        final_correction_ppm,
+    ) = worker.join().map_err(|_| anyhow!("worker panicked"))??;
+    let summary = stream.stats().summary();
+    println!(
+        "processed_s={:.3}",
+        processed_samples as f32 / SAMPLE_RATE as f32
+    );
+    println!(
+        "input_dropped={} output_dropped={} stale_output_dropped={} output_underruns={} output_callbacks={} output_consumed={}",
+        input_dropped.load(Ordering::Relaxed),
+        output_dropped,
+        output_stats.stale_drops.load(Ordering::Relaxed),
+        output_stats.underruns.load(Ordering::Relaxed),
+        output_stats.callback_frames.load(Ordering::Relaxed),
+        output_stats.consumed_frames.load(Ordering::Relaxed)
+    );
+    let first_underrun = output_stats.first_underrun_frame.load(Ordering::Relaxed);
+    if first_underrun != u64::MAX {
+        println!(
+            "output_underrun_window_s first={:.3} last={:.3}",
+            first_underrun as f64 / output_rate as f64,
+            output_stats.last_underrun_frame.load(Ordering::Relaxed) as f64 / output_rate as f64
+        );
+    }
+    if queue_observations > 0 {
+        let average = queue_sum as f64 / queue_observations as f64;
+        println!(
+            "output_queue_ms min={:.1} avg={:.1} max={:.1}",
+            queue_min as f64 * 1000.0 / output_rate as f64,
+            average * 1000.0 / output_rate as f64,
+            queue_max as f64 * 1000.0 / output_rate as f64
+        );
+        println!("drift_correction_ppm={final_correction_ppm:.1}");
+    }
+    println!(
+        "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
+        summary.inference_runs,
+        summary.frames_processed,
+        summary.p50_ms,
+        summary.p95_ms,
+        summary.max_ms
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QueueDrift;
+
+    #[test]
+    fn drift_controller_tracks_realistic_clock_skew() {
+        let rate = 48_000u32;
+        let target_samples = 2_400usize;
+        for skew_ppm in [-1_200.0, -400.0, 400.0, 1_200.0] {
+            let mut controller = QueueDrift::new(target_samples, rate);
+            let mut queued_seconds = target_samples as f64 / rate as f64;
+            for _ in 0..15_000 {
+                let observed = (queued_seconds * rate as f64).round() as usize;
+                let correction = controller.update(observed, rate, 0.020);
+                queued_seconds +=
+                    0.020 * ((1.0 + skew_ppm * 1e-6) / (1.0 + correction * 1e-6) - 1.0);
+            }
+            let target_seconds = target_samples as f64 / rate as f64;
+            assert!(
+                (queued_seconds - target_seconds).abs() < 0.001,
+                "skew={skew_ppm} queued={queued_seconds}"
+            );
+            assert!(
+                (controller.correction() - skew_ppm).abs() < 50.0,
+                "skew={skew_ppm} correction={}",
+                controller.correction()
+            );
+        }
+    }
+}

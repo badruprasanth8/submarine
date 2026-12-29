@@ -1,0 +1,194 @@
+use anyhow::{Result, anyhow};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use submarine_core::{
+    IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
+    recommend_runtime_plan, resolve_available_chunk_file, write_wav,
+};
+
+fn normalized_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) {
+        if let Ok(canonical_parent) = parent.canonicalize() {
+            return canonical_parent.join(file_name);
+        }
+    }
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    }
+}
+
+fn same_file_path(a: &Path, b: &Path) -> bool {
+    normalized_path(a) == normalized_path(b)
+}
+
+fn output_checksum(samples: &[f32]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for sample in samples {
+        for byte in sample.to_bits().to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+
+#[cfg(target_os = "linux")]
+fn peak_rss_kib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("VmHWM:")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn peak_rss_kib() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+    if result != 0 {
+        return None;
+    }
+    let usage = unsafe { usage.assume_init() };
+    Some((usage.ru_maxrss as u64) / 1024)
+}
+
+#[cfg(target_os = "windows")]
+fn peak_rss_kib() -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    let result = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    (result != 0).then_some((counters.PeakWorkingSetSize / 1024) as u64)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn peak_rss_kib() -> Option<u64> {
+    None
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let mix_path = args.get(1).map(String::as_str).unwrap_or("test_5s.wav");
+    let enroll_path = args
+        .get(2)
+        .map(String::as_str)
+        .unwrap_or("target_enroll.wav");
+    let out_path = args
+        .get(3)
+        .map(String::as_str)
+        .unwrap_or("benchmark_output.wav");
+    let hardware = detect_hardware();
+    let plan = recommend_runtime_plan(&hardware);
+    let packet_ms: usize = args
+        .get(4)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(plan.frame_ms);
+
+    for input_path in [mix_path, enroll_path] {
+        if same_file_path(Path::new(input_path), Path::new(out_path)) {
+            return Err(anyhow!(
+                "output path {} would overwrite input {}; choose a separate output file",
+                out_path,
+                input_path
+            ));
+        }
+    }
+
+    let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
+    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
+    let chunk_file = std::env::var("CHUNK_FILE")
+        .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));
+    let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(plan.inference_threads);
+    let mut model = VoxLock::load(
+        Path::new(&dylib),
+        Path::new(&model_dir),
+        &chunk_file,
+        inference_threads,
+    )?;
+
+    println!("cpu={}", hardware.cpu_label);
+    println!("logical_cores={}", hardware.logical_cores);
+    if let Some(memory_kib) = hardware.total_memory_kib {
+        println!("memory_total_mib={}", memory_kib / 1024);
+    }
+    println!("cpu_features={}", hardware.feature_csv());
+    println!(
+        "runtime_plan={} reason={} accelerator_candidates={}",
+        plan.tier.as_str(),
+        plan.reason,
+        if plan.accelerator_candidates.is_empty() {
+            "none".to_string()
+        } else {
+            plan.accelerator_candidates.join(",")
+        }
+    );
+    println!(
+        "target={} {} model_dir={} chunk_file={} packet_ms={} threads={} hop={}",
+        hardware.os,
+        hardware.arch,
+        model_dir,
+        chunk_file,
+        packet_ms,
+        inference_threads,
+        model.hop()
+    );
+
+    let mix = read_wav(Path::new(mix_path))?;
+    let enrollment_audio = read_wav(Path::new(enroll_path))?;
+    let enrollment = fit_enrollment_sample(&enrollment_audio)?;
+    let mut stream = IsolationStream::new(&mut model, &enrollment)?;
+    let packet = SAMPLE_RATE * packet_ms / 1000;
+    let started = Instant::now();
+    let mut out = Vec::with_capacity(mix.len());
+    for chunk in mix.chunks(packet) {
+        out.extend(stream.push(&mut model, chunk, 100)?);
+    }
+    out.extend(stream.flush(&mut model)?);
+    out.truncate(mix.len());
+    let elapsed = started.elapsed().as_secs_f32();
+    write_wav(Path::new(out_path), &out)?;
+
+    let summary = stream.stats().summary();
+    println!("duration_s={:.3}", mix.len() as f32 / SAMPLE_RATE as f32);
+    println!("elapsed_s={:.3}", elapsed);
+    println!(
+        "rtf={:.4}",
+        elapsed / (mix.len() as f32 / SAMPLE_RATE as f32)
+    );
+    println!("output_samples={} input_samples={}", out.len(), mix.len());
+    println!("output_fnv1a64={:016x}", output_checksum(&out));
+    match peak_rss_kib() {
+        Some(kib) => println!("peak_rss_mib={}", kib / 1024),
+        None => println!("peak_rss_mib=unsupported"),
+    }
+    println!(
+        "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
+        summary.inference_runs,
+        summary.frames_processed,
+        summary.p50_ms,
+        summary.p95_ms,
+        summary.max_ms
+    );
+    Ok(())
+}

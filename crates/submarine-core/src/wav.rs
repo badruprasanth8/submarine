@@ -1,0 +1,124 @@
+use anyhow::{Context, Result, anyhow};
+use std::path::Path;
+
+use crate::SAMPLE_RATE;
+
+pub const ENROLLMENT_SAMPLES: usize = 3 * SAMPLE_RATE;
+
+pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
+    let mut reader =
+        hound::WavReader::open(path).with_context(|| format!("open {}", path.display()))?;
+    let spec = reader.spec();
+    if spec.sample_rate != SAMPLE_RATE as u32 || spec.channels != 1 {
+        return Err(anyhow!(
+            "{} must be 16 kHz mono, got {:?} ch/Hz",
+            path.display(),
+            (spec.channels, spec.sample_rate)
+        ));
+    }
+    let mut out = Vec::new();
+    match spec.sample_format {
+        hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err(anyhow!(
+                    "{} has unsupported integer bit depth {}",
+                    path.display(),
+                    spec.bits_per_sample
+                ));
+            }
+            let scale = (1i64 << (spec.bits_per_sample - 1)) as f32;
+            for sample in reader.samples::<i32>() {
+                out.push((sample? as f32) / scale);
+            }
+        }
+        hound::SampleFormat::Float => {
+            for sample in reader.samples::<f32>() {
+                out.push(sample?);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: SAMPLE_RATE as u32,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(path, spec)?;
+    for &sample in samples {
+        writer.write_sample(sample)?;
+    }
+    writer.finalize()?;
+    Ok(())
+}
+
+fn loud_sample(audio: &[f32], seconds: f32, within_seconds: f32) -> Vec<f32> {
+    let segment = &audio[..audio
+        .len()
+        .min((within_seconds * SAMPLE_RATE as f32) as usize)];
+    let frame = 160usize;
+    let frames = segment.len() / frame;
+    let wanted_frames = (seconds * SAMPLE_RATE as f32) as usize / frame;
+    if frames <= wanted_frames {
+        return segment.to_vec();
+    }
+    let mut best_start = 0usize;
+    let mut best_energy = f32::NEG_INFINITY;
+    for start in 0..=(frames - wanted_frames) {
+        let mut energy = 0.0f32;
+        for frame_index in 0..wanted_frames {
+            let begin = (start + frame_index) * frame;
+            energy += segment[begin..begin + frame]
+                .iter()
+                .map(|sample| sample * sample)
+                .sum::<f32>()
+                / frame as f32;
+        }
+        if energy > best_energy {
+            best_energy = energy;
+            best_start = start;
+        }
+    }
+    let begin = best_start * frame;
+    segment[begin..begin + (seconds * SAMPLE_RATE as f32) as usize].to_vec()
+}
+
+pub fn fit_enrollment_sample(sample: &[f32]) -> Result<Vec<f32>> {
+    if sample.len() < ENROLLMENT_SAMPLES {
+        return Err(anyhow!("voice sample must be at least 3 seconds"));
+    }
+    if sample.len() == ENROLLMENT_SAMPLES {
+        Ok(sample.to_vec())
+    } else {
+        Ok(loud_sample(sample, 3.0, 30.0)[..ENROLLMENT_SAMPLES].to_vec())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_wavs_use_pcm_bit_depth_scaling() {
+        for (bits, raw, expected) in [(8u16, 64i32, 0.5f32), (24, 4_194_304, 0.5)] {
+            let path = std::env::temp_dir().join(format!("submarine-core-{bits}-bit-test.wav"));
+            {
+                let spec = hound::WavSpec {
+                    channels: 1,
+                    sample_rate: SAMPLE_RATE as u32,
+                    bits_per_sample: bits,
+                    sample_format: hound::SampleFormat::Int,
+                };
+                let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+                writer.write_sample(raw).unwrap();
+                writer.finalize().unwrap();
+            }
+            let samples = read_wav(&path).unwrap();
+            assert!((samples[0] - expected).abs() < 1e-6);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}

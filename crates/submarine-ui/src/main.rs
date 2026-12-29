@@ -110,9 +110,24 @@ impl SubmarineApp {
         for text_style in style.text_styles.values_mut() {
             text_style.size *= 1.35;
         }
-        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.spacing.button_padding = egui::vec2(14.0, 7.0);
         style.spacing.indent = 20.0;
+        // Krisp-grade calm: generous rounding, a blue accent for everything
+        // interactive, and restrained widget fills so the status elements
+        // (traffic light, meters) carry the color meaning.
+        let corner = egui::CornerRadius::same(8);
+        style.visuals.widgets.inactive.corner_radius = corner;
+        style.visuals.widgets.hovered.corner_radius = corner;
+        style.visuals.widgets.active.corner_radius = corner;
+        style.visuals.widgets.open.corner_radius = corner;
+        style.visuals.window_corner_radius = egui::CornerRadius::same(10);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(35, 90, 160);
+        style.visuals.hyperlink_color = egui::Color32::from_rgb(88, 166, 255);
+        let accent = egui::Color32::from_rgb(45, 110, 190);
+        style.visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(38, 44, 54);
+        style.visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(48, 56, 68);
+        style.visuals.widgets.active.weak_bg_fill = accent;
         cc.egui_ctx.set_style(style);
 
         let mut app = Self {

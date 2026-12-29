@@ -12,9 +12,10 @@ fi
 
 cargo build --release -q -p submarine-bench
 mkdir -p "$output_dir"
+model_dir="${MODEL_DIR:-models/x7-longcall}"
 
 for chunk_file in chunk_q8_mlp.ort chunk_int8.ort; do
-  if [[ ! -f "models/x7-longcall/$chunk_file" ]]; then
+  if [[ ! -f "$model_dir/$chunk_file" ]]; then
     continue
   fi
   for frame_ms in 20 40; do

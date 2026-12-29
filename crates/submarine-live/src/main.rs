@@ -349,8 +349,12 @@ fn main() -> Result<()> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(frame_ms);
+    let input_device_rate: u32 = std::env::var("INPUT_DEVICE_RATE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(48_000);
     let (input_config, input_format) =
-        choose_config(&input_device, true, SAMPLE_RATE as u32, input_buffer_ms)?;
+        choose_config(&input_device, true, input_device_rate, input_buffer_ms)?;
     let (output_config, output_format) =
         choose_config(&output_device, false, 48_000, output_buffer_ms)?;
     println!(
@@ -404,7 +408,9 @@ fn main() -> Result<()> {
 
     let stop = Arc::new(AtomicBool::new(false));
     let output_started = Arc::new(AtomicBool::new(false));
+    let input_dropped = Arc::new(AtomicU64::new(0));
     let worker_stop = stop.clone();
+    let worker_input_dropped = input_dropped.clone();
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut stream = stream;
@@ -433,13 +439,33 @@ fn main() -> Result<()> {
         let mut queue_sum = 0u64;
         let mut queue_min = usize::MAX;
         let mut queue_max = 0usize;
+        let input_read_chunk = (input_rate as usize * frame_ms / 1000).max(1);
+        let max_input_backlog = input_rate as usize
+            * std::env::var("INPUT_BACKLOG_MS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(120usize)
+            / 1000;
 
         while !worker_stop.load(Ordering::Acquire) {
-            if input_rx.slots() == 0 {
+            let available = input_rx.slots();
+            if available == 0 {
                 thread::park_timeout(Duration::from_millis(1));
                 continue;
             }
-            let count = input_rx.slots().min(2048);
+            let mut stale = available.saturating_sub(max_input_backlog);
+            while stale > 0 {
+                let count = stale.min(4096);
+                let Ok(chunk) = input_rx.read_chunk(count) else {
+                    break;
+                };
+                let (first, second) = chunk.as_slices();
+                let dropped = first.len() + second.len();
+                chunk.commit_all();
+                worker_input_dropped.fetch_add(dropped as u64, Ordering::Relaxed);
+                stale = stale.saturating_sub(dropped);
+            }
+            let count = input_rx.slots().min(input_read_chunk);
             let Ok(chunk) = input_rx.read_chunk(count) else {
                 thread::park_timeout(Duration::from_millis(1));
                 continue;
@@ -491,7 +517,6 @@ fn main() -> Result<()> {
         ))
     });
 
-    let input_dropped = Arc::new(AtomicU64::new(0));
     let output_stats = OutputStats::new();
     let input_stream = match input_format {
         SampleFormat::F32 => build_input::<f32>(

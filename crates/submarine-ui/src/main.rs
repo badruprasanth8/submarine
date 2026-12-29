@@ -267,6 +267,11 @@ struct SubmarineApp {
     engine_log: Vec<String>,
     device_state: String,
     input_warnings: String,
+    /// Latest input level reported by the running engine, dBFS — feeds the
+    /// live meter that proves audio is actually flowing mid-call.
+    engine_input_dbfs: Option<f32>,
+    /// Smoothed display value for the engine input meter.
+    engine_meter_level: f32,
     devices: Vec<String>,
     enrollment_status: String,
     recorder: Option<EnrollmentRecorder>,
@@ -325,6 +330,8 @@ impl SubmarineApp {
             engine_log: Vec::new(),
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
+            engine_input_dbfs: None,
+            engine_meter_level: 0.0,
             devices: enumerate_input_devices(),
             enrollment_status: if enrollment_path().exists() {
                 "enrolled".to_string()
@@ -445,6 +452,8 @@ impl SubmarineApp {
         }
         self.engine_mode = None;
         self.device_state = "stopped".to_string();
+        self.engine_input_dbfs = None;
+        self.engine_meter_level = 0.0;
     }
 
     /// An explicit user stop: the only path that may persist the intent to
@@ -594,6 +603,11 @@ impl SubmarineApp {
                     }
                     if let Some(warnings) = line.strip_prefix("input_warnings=") {
                         self.input_warnings = warnings.to_string();
+                    }
+                    if let Some(rest) = line.strip_prefix("input_rms_dbfs=")
+                        && let Some(number) = rest.split_whitespace().next()
+                    {
+                        self.engine_input_dbfs = number.parse::<f32>().ok();
                     }
                     self.engine_log.push(line);
                     if self.engine_log.len() > 200 {
@@ -1095,6 +1109,26 @@ impl eframe::App for SubmarineApp {
                     ui.painter().circle_filled(dot_rect.center(), 6.0, dot_color);
                     ui.label(egui::RichText::new(state).strong());
                 });
+
+                // Live input level while the engine runs: the mid-call proof
+                // that the microphone is actually reaching the pipeline —
+                // a frozen bar at zero means a dead or wrong input long
+                // before anyone says "you are muted".
+                if self.engine.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.label("Input");
+                        // -60..0 dBFS spans digital silence to full scale.
+                        let level = self
+                            .engine_input_dbfs
+                            .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+                            .unwrap_or(0.0);
+                        level_bar(ui, &mut self.engine_meter_level, level);
+                    });
+                    // Stats arrive about once a second; the decay animation
+                    // between updates needs its own repaint clock.
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(500));
+                }
 
                 // Passthrough mode (group, no voice filter) never loads the
                 // model — warning there would be wrong while the microphone

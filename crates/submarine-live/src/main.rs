@@ -1022,8 +1022,10 @@ fn main() -> Result<()> {
     }
     let output_started = Arc::new(AtomicBool::new(false));
     let input_dropped = Arc::new(AtomicU64::new(0));
+    let input_callback_stats = InputCallbackStats::new();
     let worker_stop = stop.clone();
     let worker_input_dropped = input_dropped.clone();
+    let worker_callback_stats = input_callback_stats.clone();
     let mut gain = OutputGain::new();
     let mut enrich = submarine_core::enrich::EnrichmentChain::from_environment();
     // No-filter mode still owes noise removal: the x7 model cannot run
@@ -1073,6 +1075,11 @@ fn main() -> Result<()> {
         let mut queue_min = usize::MAX;
         let mut queue_max = 0usize;
         let mut input_quality = InputQuality::new();
+        let mut stats_last = Instant::now();
+        let mut stats_samples = 0u64;
+        let mut stats_sumsq = 0.0f64;
+        let mut stats_callbacks = 0u64;
+        let mut stats_clipped = 0u64;
         let input_read_chunk = (input_rate as usize * frame_ms / 1000).max(1);
         let max_input_backlog = input_rate as usize
             * std::env::var("INPUT_BACKLOG_MS")
@@ -1196,6 +1203,53 @@ fn main() -> Result<()> {
                     );
                 }
             }
+            // Live windowed stats every ~2 s: the exit-time report is
+            // cumulative and invisible until shutdown, so without this the
+            // supervising UI can never show the input level or warnings
+            // while they are actually happening.
+            if stats_last.elapsed() >= Duration::from_secs(2) {
+                let delta_samples = input_quality.samples - stats_samples;
+                let delta_sumsq = input_quality.sumsq - stats_sumsq;
+                stats_samples = input_quality.samples;
+                stats_sumsq = input_quality.sumsq;
+                stats_last = Instant::now();
+                let windowed_rms = if delta_samples > 0 {
+                    (delta_sumsq / delta_samples as f64).sqrt()
+                } else {
+                    0.0
+                };
+                let rms_dbfs = 20.0 * windowed_rms.max(1e-9).log10();
+                println!("input_rms_dbfs={rms_dbfs:.1}");
+                let callback_total = worker_callback_stats.total.load(Ordering::Relaxed);
+                let callback_clipped = worker_callback_stats.clipped.load(Ordering::Relaxed);
+                let delta_callbacks = callback_total - stats_callbacks;
+                let delta_clipped = callback_clipped - stats_clipped;
+                stats_callbacks = callback_total;
+                stats_clipped = callback_clipped;
+                let clip_ratio = if delta_callbacks > 0 {
+                    delta_clipped as f64 / delta_callbacks as f64
+                } else {
+                    0.0
+                };
+                let mut warnings = Vec::new();
+                if bluetooth_detected {
+                    warnings.push("bluetooth_bandwidth_risk");
+                }
+                if clip_ratio > 0.001 {
+                    warnings.push("clipping");
+                }
+                if delta_samples > 0 && rms_dbfs < -45.0 {
+                    warnings.push("low_input_level");
+                }
+                println!(
+                    "input_warnings={}",
+                    if warnings.is_empty() {
+                        "none".to_string()
+                    } else {
+                        warnings.join(",")
+                    }
+                );
+            }
         }
         Ok((
             streams.into_iter().next(),
@@ -1211,7 +1265,6 @@ fn main() -> Result<()> {
     });
 
     let output_stats = OutputStats::new();
-    let input_callback_stats = InputCallbackStats::new();
     let input_stream_errors = Arc::new(AtomicU64::new(0));
     let output_stream_errors = Arc::new(AtomicU64::new(0));
     let input_stream = match input_format {

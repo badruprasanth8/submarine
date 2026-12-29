@@ -77,3 +77,16 @@ promising optimization and is tracked as research in issue #6.
 "Group, no filter" is a pass-through mode: the virtual microphone carries the
 raw microphone signal with only the output gain staging applied. It exists so
 users can compare and fall back without changing meeting-app settings.
+
+## Cost of parallel streams (measured)
+
+Group mode runs one isolation stream per enrolled member and inference cost
+scales linearly: measured on the reference VM at the Low profile (int8,
+40 ms frames, 1 thread), single-stream inference costs ~7.5 ms per frame
+while two members cost ~14 ms — double, as expected. Consequence for weak
+hardware: a machine 3-5x slower than the reference (the 2012-class dual-core
+target) would sit at 60-90% of the frame budget with a single stream and
+cannot sustain group mode at all. Group mode should be presented as a
+capability that requires hardware headroom; the UI already surfaces overload
+warnings and the automatic stepdown, but there is no model cheap enough today
+to run multi-member isolation on the oldest target hardware.

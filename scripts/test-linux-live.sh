@@ -5,6 +5,53 @@ enrollment="${1:-target_enroll.wav}"
 input_wav="${2:-test_5s.wav}"
 seconds="${3:-12}"
 
+timing="$(python3 - "$input_wav" <<'PY'
+import math
+import subprocess
+import sys
+import wave
+
+path = sys.argv[1]
+duration = 0.0
+try:
+    output = subprocess.check_output(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            path,
+        ],
+        text=True,
+    ).strip()
+    duration = float(output)
+except Exception:
+    try:
+        with wave.open(path, "rb") as wav:
+            duration = wav.getnframes() / wav.getframerate()
+    except Exception:
+        duration = 0.0
+
+if duration > 0:
+    input_seconds = math.ceil(duration)
+    print(input_seconds, input_seconds + 3, input_seconds + 4)
+else:
+    print(0, 0, 0)
+PY
+)"
+read -r input_seconds measured_record_seconds minimum_run_seconds <<<"$timing"
+if ((input_seconds > 0)); then
+  if ((seconds < minimum_run_seconds)); then
+    seconds="$minimum_run_seconds"
+  fi
+  record_seconds="$measured_record_seconds"
+else
+  record_seconds="$seconds"
+fi
+
 if [[ -z "${ORT_DYLIB_PATH:-}" ]]; then
   echo "Set ORT_DYLIB_PATH to the ONNX Runtime shared library first" >&2
   exit 2
@@ -38,7 +85,6 @@ if ! process_running "$live_pid"; then
   exit 1
 fi
 
-record_seconds=$((seconds > 2 ? seconds - 2 : seconds))
 timeout "${record_seconds}s" parec --raw --format=s16le --rate=48000 --channels=1 \
   -d clearvoice_microphone >live_capture.raw 2>/dev/null &
 record_pid=$!

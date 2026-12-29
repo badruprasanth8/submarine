@@ -112,7 +112,72 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
-      - if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+
+  validate-archive:
+    # Runs the packaged linux-x64 archive exactly as a user would: no
+    # ORT_DYLIB_PATH, no MODEL_DIR, no checkout. This is the regression net
+    # for bundled-runtime/model mismatches, which build cleanly and only
+    # fail when someone actually runs the artifact.
+    needs: package
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install audio and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pulseaudio pulseaudio-utils
+
+      - name: Download the packaged archive
+        uses: actions/download-artifact@v4
         with:
-          files: ${{ matrix.artifact }}
+          name: submarine-linux-x64.tar.gz
+
+      - name: Start isolated PulseAudio daemon
+        run: |
+          pulse_runtime="$RUNNER_TEMP/pulse-runtime"
+          mkdir -p "$pulse_runtime"
+          chmod 700 "$pulse_runtime"
+          env -u DBUS_SESSION_BUS_ADDRESS \
+            XDG_RUNTIME_DIR="$pulse_runtime" \
+            PULSE_RUNTIME_PATH="$pulse_runtime/pulse" \
+            pulseaudio -D --exit-idle-time=-1 \
+            --log-target=file:"$RUNNER_TEMP/pulseaudio.log"
+          echo "XDG_RUNTIME_DIR=$pulse_runtime" >> "$GITHUB_ENV"
+          echo "PULSE_SERVER=unix:$pulse_runtime/pulse/native" >> "$GITHUB_ENV"
+          ready=0
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$pulse_runtime" \
+              PULSE_SERVER="unix:$pulse_runtime/pulse/native" pactl info >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.3
+          done
+          if ((ready == 0)); then
+            echo "PulseAudio daemon did not become ready" >&2
+            exit 1
+          fi
+
+      - name: Validate the packaged archive end to end
+        run: ./scripts/test-release-archive.sh submarine-linux-x64.tar.gz
+
+  publish:
+    # Tag publishing waits on validation: an archive that cannot run must
+    # never reach GitHub Releases, because users cannot tell it apart from
+    # a good one until they are mid-call.
+    needs: [package, validate-archive]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: submarine-*
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*

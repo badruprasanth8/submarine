@@ -999,9 +999,19 @@ fn main() -> Result<()> {
     input_stream.play()?;
     output_stream.play()?;
     println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
+    let mut device_lost = false;
     if seconds == 0 {
         // Continuous production mode: run until SIGTERM/SIGINT sets the stop
         // flag, and propagate worker failure instead of emitting silence.
+        // Device-loss watchdog: an unplugged microphone stops delivering
+        // input callbacks without any error on several audio servers, so the
+        // engine would emit silence forever. Five seconds without a single
+        // input callback means the capture route is dead; exit non-zero so
+        // the supervising app can restart onto whatever device is now the
+        // default rather than leaving the call silent.
+        let mut last_callback_total = 0u64;
+        let mut callbacks_seen = false;
+        let mut silent_ticks = 0u32;
         while !stop.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(500));
             if worker.is_finished() {
@@ -1009,6 +1019,25 @@ fn main() -> Result<()> {
                 // worker's error instead of emitting silence forever.
                 eprintln!("worker exited unexpectedly in continuous mode");
                 break;
+            }
+            let total = input_callback_stats.total.load(Ordering::Relaxed);
+            if total > 0 {
+                callbacks_seen = true;
+            }
+            if callbacks_seen {
+                if total == last_callback_total {
+                    silent_ticks += 1;
+                } else {
+                    silent_ticks = 0;
+                    last_callback_total = total;
+                }
+                if silent_ticks >= 10 {
+                    eprintln!(
+                        "input device lost: no capture callbacks for five seconds, exiting for supervised restart"
+                    );
+                    device_lost = true;
+                    break;
+                }
             }
         }
     } else {
@@ -1108,6 +1137,12 @@ fn main() -> Result<()> {
         summary.p95_ms,
         summary.max_ms
     );
+    if device_lost {
+        // Stats print first so the supervisor log records the final state,
+        // then a non-zero exit tells it this was a device failure worth
+        // restarting from rather than a clean shutdown.
+        return Err(anyhow!("input device lost during capture"));
+    }
     Ok(())
 }
 

@@ -270,6 +270,7 @@ struct SubmarineApp {
     devices: Vec<String>,
     enrollment_status: String,
     recorder: Option<EnrollmentRecorder>,
+    meter_level: f32,
     restart_attempts: u32,
     next_restart_at: Option<std::time::Instant>,
     user_stopped: bool,
@@ -331,6 +332,7 @@ impl SubmarineApp {
                 "not enrolled — record at least 3 s of your voice".to_string()
             },
             recorder: None,
+            meter_level: 0.0,
             restart_attempts: 0,
             next_restart_at: None,
             user_stopped: true,
@@ -358,6 +360,30 @@ impl SubmarineApp {
             app.start_engine();
         }
         app
+    }
+
+    /// Live microphone level while enrolling: the user must see their voice
+    /// move the bar before trusting that the enrollment captured anything.
+    fn render_meter(&mut self, ui: &mut egui::Ui) {
+        if self.recorder.is_some() {
+            // egui repaints on demand; a live meter must drive its own
+            // clock or the bar freezes between interactions.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(recorder) = &self.recorder {
+            let peak = f32::from_bits(recorder.level.swap(0, std::sync::atomic::Ordering::Relaxed));
+            level_bar(ui, &mut self.meter_level, peak);
+            if self.meter_level < 0.005 {
+                ui.label(
+                    egui::RichText::new("no signal — check the microphone selection")
+                        .small()
+                        .color(egui::Color32::from_rgb(230, 180, 60)),
+                );
+            }
+        } else {
+            self.meter_level = 0.0;
+        }
     }
 
     fn start_engine(&mut self) {
@@ -657,6 +683,41 @@ struct EnrollmentRecorder {
     stream: cpal::Stream,
     samples: Arc<Mutex<Vec<f32>>>,
     source_rate: usize,
+    /// Peak absolute amplitude of the most recent capture chunk, as f32
+    /// bits. Updated by the capture callback, read by the UI for the live
+    /// level meter — the feedback that tells the user the microphone
+    /// actually hears them before they save five seconds of silence.
+    level: Arc<std::sync::atomic::AtomicU32>,
+}
+
+/// Live microphone level bar: rises instantly with the signal, decays
+/// smoothly between capture chunks. Green in the speech range, amber at
+/// the clipping edge.
+fn level_bar(ui: &mut egui::Ui, displayed: &mut f32, peak: f32) {
+    // Rise fast, fall slow — matches how analog VU meters feel.
+    if peak > *displayed {
+        *displayed = peak;
+    } else {
+        // 0.82 per repaint reaches silence in a couple of seconds — slow
+        // enough to read as a meter, fast enough that a noise pop cannot
+        // hide a dead microphone for the length of the enrollment.
+        *displayed *= 0.82;
+    }
+    let width = ui.available_width().min(360.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 4.0, egui::Color32::from_rgb(38, 38, 44));
+    let fill_width = rect.width() * displayed.clamp(0.0, 1.0);
+    if fill_width > 0.5 {
+        let mut fill = rect;
+        fill.set_width(fill_width);
+        let color = if *displayed > 0.85 {
+            egui::Color32::from_rgb(220, 90, 70)
+        } else {
+            egui::Color32::from_rgb(64, 200, 100)
+        };
+        ui.painter().rect_filled(fill, 4.0, color);
+    }
 }
 
 /// Crude but adequate resampling for enrollment speech: linear interpolation.
@@ -750,9 +811,17 @@ fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<Enrol
     let config: cpal::StreamConfig = supported.into();
     let samples = Arc::new(Mutex::new(Vec::new()));
     let writer = samples.clone();
+    let level = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let level_writer = level.clone();
     let stream = device.build_input_stream(
         &config,
         move |data: &[f32], _| {
+            // Peak-hold semantics: positive f32 bit patterns order like the
+            // values they encode, so fetch_max accumulates the loudest chunk
+            // since the last UI read instead of overwriting a loud syllable
+            // with whatever quieter chunk happened to arrive last.
+            let peak = data.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+            level_writer.fetch_max(peak.to_bits(), std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut guard) = writer.lock() {
                 if channels == 1 {
                     guard.extend_from_slice(data);
@@ -771,6 +840,7 @@ fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<Enrol
         stream,
         samples,
         source_rate,
+        level,
     })
 }
 
@@ -910,6 +980,7 @@ impl SubmarineApp {
                         }
                     }
                 }
+                self.render_meter(ui);
                 ui.label(&self.enrollment_status);
                 ui.add_space(8.0);
                 if ui.button("Skip for now").clicked() {
@@ -1218,6 +1289,7 @@ impl eframe::App for SubmarineApp {
                     }
                     ui.label(&self.enrollment_status);
                 });
+                self.render_meter(ui);
 
                 // Group member management: enrolled voices are biometric data the
                 // user must be able to inspect and delete individually.

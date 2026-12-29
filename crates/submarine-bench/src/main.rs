@@ -102,9 +102,12 @@ fn main() -> Result<()> {
         .unwrap_or(PerformanceProfile::Auto);
     let plan = resolve_profile_plan(&hardware, profile);
     println!("performance_profile={}", profile.as_str());
+    // Precedence matches submarine-live: explicit argument, then the FRAME_MS
+    // environment override, then the profile/hardware plan.
     let packet_ms: usize = args
         .get(4)
         .and_then(|s| s.parse().ok())
+        .or_else(|| std::env::var("FRAME_MS").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(plan.frame_ms);
 
     for input_path in [mix_path, enroll_path] {

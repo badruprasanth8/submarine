@@ -1,0 +1,130 @@
+//! System tray integration through ksni — a pure-Rust StatusNotifierItem
+//! implementation that talks D-Bus directly. No GTK or libappindicator system
+//! dependency, which keeps the no-admin, portable-binary story intact on
+//! Linux. On desktops without a StatusNotifierItem watcher the tray simply
+//! never appears and the windowed app keeps working.
+
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+use ksni::blocking::TrayMethods;
+use ksni::menu::{MenuItem, StandardItem};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayCommand {
+    ToggleWindow,
+    ToggleEngine,
+    Quit,
+}
+
+/// Shared engine state the menu reads to label its entries. The egui side
+/// owns writes; the tray side reads when the host asks for the menu layout.
+pub struct TrayState {
+    pub engine_running: bool,
+    pub window_visible: bool,
+}
+
+pub struct SubmarineTray {
+    commands: Sender<TrayCommand>,
+    state: Arc<Mutex<TrayState>>,
+}
+
+impl ksni::Tray for SubmarineTray {
+    fn id(&self) -> String {
+        "submarine".into()
+    }
+
+    fn title(&self) -> String {
+        "Submarine".into()
+    }
+
+    fn icon_name(&self) -> String {
+        // Theme icon available on essentially every freedesktop icon theme;
+        // a custom branded icon is cosmetic follow-up, not a blocker.
+        "audio-input-microphone".into()
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        let running = self
+            .state
+            .lock()
+            .map(|s| s.engine_running)
+            .unwrap_or(false);
+        ksni::ToolTip {
+            title: "Submarine voice isolation".into(),
+            description: if running {
+                "Engine running".into()
+            } else {
+                "Engine stopped".into()
+            }
+            .into(),
+            ..Default::default()
+        }
+    }
+
+    fn menu(&self) -> Vec<MenuItem<Self>> {
+        let (running, visible) = self
+            .state
+            .lock()
+            .map(|s| (s.engine_running, s.window_visible))
+            .unwrap_or((false, true));
+        let send = |commands: &Sender<TrayCommand>, command: TrayCommand| {
+            let _ = commands.send(command);
+        };
+        vec![
+            MenuItem::Standard(StandardItem {
+                label: if visible {
+                    "Hide window".into()
+                } else {
+                    "Show window".into()
+                },
+                activate: Box::new(move |this: &mut Self| {
+                    send(&this.commands, TrayCommand::ToggleWindow)
+                }),
+                ..Default::default()
+            }),
+            MenuItem::Standard(StandardItem {
+                label: if running {
+                    "Stop engine".into()
+                } else {
+                    "Start engine".into()
+                },
+                activate: Box::new(move |this: &mut Self| {
+                    send(&this.commands, TrayCommand::ToggleEngine)
+                }),
+                ..Default::default()
+            }),
+            MenuItem::Separator,
+            MenuItem::Standard(StandardItem {
+                label: "Quit".into(),
+                activate: Box::new(move |this: &mut Self| send(&this.commands, TrayCommand::Quit)),
+                ..Default::default()
+            }),
+        ]
+    }
+}
+
+/// Spawns the tray service in its background thread. Returns the shared state
+/// the app mutates plus the service handle; `None` when the desktop has no
+/// tray watcher — the app then runs window-only without failing.
+pub fn spawn_tray(
+    commands: Sender<TrayCommand>,
+) -> Option<(Arc<Mutex<TrayState>>, ksni::blocking::Handle<SubmarineTray>)> {
+    let state = Arc::new(Mutex::new(TrayState {
+        engine_running: false,
+        window_visible: true,
+    }));
+    let tray = SubmarineTray {
+        commands,
+        state: state.clone(),
+    };
+    // assume_sni_available: the app may autostart before the desktop shell's
+    // tray watcher does; waiting costs nothing when SNI truly never comes.
+    match tray.assume_sni_available(true).spawn() {
+        Ok(handle) => Some((state, handle)),
+        Err(error) => {
+            eprintln!("system tray unavailable, running window-only: {error}");
+            None
+        }
+    }
+}

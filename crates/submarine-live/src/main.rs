@@ -426,7 +426,63 @@ struct VirtualMic {
 }
 
 impl VirtualMic {
+    /// True when a `clearvoice_feed`/`clearvoice_microphone` pair is already
+    /// loaded — either by a previous engine instance or an earlier run of
+    /// this one.
+    fn existing() -> bool {
+        let probe = |kind: &str, name: &str| {
+            std::process::Command::new("pactl")
+                .args(["list", "short", kind])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).contains(name))
+                .unwrap_or(false)
+        };
+        probe("sinks", "clearvoice_feed") && probe("sources", "clearvoice_microphone")
+    }
+
+    /// Finds the module id of an already-loaded virtual-device module by
+    /// scanning `pactl list modules` for the module name plus the identifying
+    /// load argument. None means the module cannot be individually unloaded,
+    /// which is still safe: the device then survives until the audio server
+    /// exits, exactly like an orphaned module from a hard kill.
+    fn find_module(module_name: &str, argument_key: &str) -> Option<String> {
+        let listing = std::process::Command::new("pactl")
+            .args(["list", "modules"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())?;
+        for block in listing.split("Module #") {
+            if block.contains(&format!("Name: {module_name}")) && block.contains(argument_key) {
+                let id: String = block.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if !id.is_empty() {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
     fn create() -> Result<Self> {
+        // Adopt a surviving virtual microphone instead of replacing it: when
+        // the engine restarts after device loss, the meeting app's capture
+        // stream must keep the same source alive rather than vanish with an
+        // unload/reload cycle.
+        if Self::existing() {
+            // Adopt the surviving modules but still discover their ids, so a
+            // later clean shutdown can unload them — only the device-loss
+            // path keeps them loaded for the next instance.
+            println!("virtual_microphone=clearvoice_microphone adopted=true");
+            return Ok(Self {
+                sink_module: Self::find_module("module-null-sink", "sink_name=clearvoice_feed"),
+                source_module: Self::find_module(
+                    "module-virtual-source",
+                    "source_name=clearvoice_microphone",
+                ),
+            });
+        }
         let sink = std::process::Command::new("pactl")
             .args([
                 "load-module",
@@ -624,10 +680,30 @@ fn main() -> Result<()> {
     let requested_input = std::env::var("SUBMARINE_INPUT_DEVICE")
         .ok()
         .filter(|name| !name.is_empty());
-    let input_device = if let Some(name) = requested_input {
-        host.input_devices()?
-            .find(|device| device.name().is_ok_and(|n| n == name))
-            .ok_or_else(|| anyhow!("input device '{name}' not found"))?
+    let named_input = match &requested_input {
+        Some(name) => {
+            let found = host
+                .input_devices()?
+                .find(|device| device.name().is_ok_and(|n| n == *name));
+            match found {
+                Some(device) => Some(device),
+                None => {
+                    // A saved device that no longer exists — typically
+                    // unplugged, which is exactly the restart-after-device-
+                    // loss path — must not brick capture. Fall through to the
+                    // default selection so the supervised restart lands on a
+                    // working microphone.
+                    eprintln!(
+                        "warning: saved input device '{name}' not found, falling back to system default"
+                    );
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    let input_device = if let Some(device) = named_input {
+        device
     } else {
         let pulse_input = host
             .input_devices()?
@@ -1052,7 +1128,14 @@ fn main() -> Result<()> {
     drop(input_stream);
     drop(output_stream);
     if let Some(mic) = &mut virtual_mic {
-        mic.unload();
+        if device_lost {
+            // A restart is coming: keep the virtual microphone loaded so the
+            // meeting app's capture stream survives the gap, and let the next
+            // engine instance adopt it instead of recreating it.
+            eprintln!("keeping virtual microphone loaded for supervised restart");
+        } else {
+            mic.unload();
+        }
     }
     let (
         stream,

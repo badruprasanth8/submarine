@@ -179,12 +179,25 @@ impl Engine {
                 .clone()
                 .unwrap_or_else(|| "virtual".to_string())
         };
+        // Linux input selection is the PulseAudio source name, routed by
+        // the engine through PULSE_SOURCE — cpal cannot enumerate real
+        // microphones there. Other platforms pass their cpal device name
+        // through SUBMARINE_INPUT_DEVICE below instead, and this positional
+        // route stays on the server default.
+        let input_route = if cfg!(target_os = "linux") {
+            settings
+                .input_device
+                .clone()
+                .unwrap_or_else(|| "default".to_string())
+        } else {
+            "default".to_string()
+        };
         let mut command = Command::new(binary);
         command
             .arg(enrollment_argument(settings.mode))
             // seconds=0: continuous mode, runs until stopped.
             .arg("0")
-            .arg("default")
+            .arg(input_route)
             // Production output: user-session virtual microphone that
             // meeting apps select as their input, or an explicit output
             // device (virtual cable playback side on Windows/macOS).
@@ -196,8 +209,10 @@ impl Engine {
             )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if let Some(device) = &settings.input_device {
-            command.env("SUBMARINE_INPUT_DEVICE", device);
+        if !cfg!(target_os = "linux") {
+            if let Some(device) = &settings.input_device {
+                command.env("SUBMARINE_INPUT_DEVICE", device);
+            }
         }
         let mut child = command.spawn()?;
         let (tx, rx) = mpsc::channel();
@@ -274,7 +289,7 @@ struct SubmarineApp {
     engine_output_meter_level: f32,
     /// Smoothed display value for the engine input meter.
     engine_meter_level: f32,
-    devices: Vec<String>,
+    devices: Vec<(String, String)>,
     enrollment_status: String,
     recorder: Option<EnrollmentRecorder>,
     meter_level: f32,
@@ -359,7 +374,7 @@ impl SubmarineApp {
             engine_output_dbfs: None,
             engine_output_meter_level: 0.0,
             engine_meter_level: 0.0,
-            devices: enumerate_input_devices(),
+            devices: enumerate_selectable_inputs(),
             enrollment_status: if enrollment_path().exists() {
                 "enrolled".to_string()
             } else {
@@ -454,7 +469,11 @@ impl SubmarineApp {
             if self.devices.is_empty() {
                 "none".to_string()
             } else {
-                self.devices.join(", ")
+                self.devices
+                    .iter()
+                    .map(|(label, _)| label.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
         ));
         // Group mode keeps working on member recordings after the primary
@@ -1303,6 +1322,58 @@ fn enumerate_input_devices() -> Vec<String> {
     names
 }
 
+/// Selectable inputs as (display label, engine value) pairs. On Linux cpal
+/// can only see "default"/"pulse" — not real microphones — so the picker
+/// enumerates PulseAudio sources directly and the value is the source name
+/// the engine routes through PULSE_SOURCE. Elsewhere cpal enumeration is
+/// accurate and the value is the cpal device name.
+fn enumerate_selectable_inputs() -> Vec<(String, String)> {
+    if cfg!(target_os = "linux") {
+        let output = std::process::Command::new("pactl")
+            .args(["list", "sources"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success());
+        let Some(output) = output else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&output.stdout).to_string();
+        let mut devices = Vec::new();
+        for block in text.split("Source #").skip(1) {
+            let name = block
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("Name: "))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            // Monitor ports are outputs listening back, not microphones, and
+            // Submarine's own virtual devices must never be selectable as
+            // input — picking them loops processed silence back as capture.
+            if name.is_empty() || name.ends_with(".monitor") || name.contains("clearvoice") {
+                continue;
+            }
+            let description = block
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("Description: "))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let label = if description.is_empty() {
+                name.clone()
+            } else {
+                description
+            };
+            devices.push((label, name));
+        }
+        devices
+    } else {
+        enumerate_input_devices()
+            .into_iter()
+            .map(|name| (name.clone(), name))
+            .collect()
+    }
+}
+
 impl SubmarineApp {
     /// Hear-the-difference test: record the raw microphone and the virtual
     /// microphone at the same moment, then play them back A/B. This is the
@@ -1554,10 +1625,10 @@ impl SubmarineApp {
                 ui.label("Pick the microphone you use for calls:");
                 ui.add_space(6.0);
                 let mut selection = self.settings.input_device.clone();
-                for device in self.devices.clone() {
-                    let selected = selection.as_deref() == Some(device.as_str());
-                    if ui.selectable_label(selected, &device).clicked() {
-                        selection = Some(device);
+                for (label, value) in self.devices.clone() {
+                    let selected = selection.as_deref() == Some(value.as_str());
+                    if ui.selectable_label(selected, &label).clicked() {
+                        selection = Some(value);
                     }
                 }
                 if ui
@@ -1855,7 +1926,17 @@ impl eframe::App for SubmarineApp {
                 let selected = self
                     .settings
                     .input_device
-                    .clone()
+                    .as_deref()
+                    .and_then(|value| {
+                        self.devices
+                            .iter()
+                            .find(|(_, candidate)| candidate == value)
+                            .map(|(label, _)| label.clone())
+                    })
+                    // A saved device missing from the current enumeration —
+                    // unplugged — still displays its raw value so the user
+                    // can see what the engine is being asked for.
+                    .or_else(|| self.settings.input_device.clone())
                     .unwrap_or_else(|| "system default".to_string());
                 egui::ComboBox::from_id_salt("device")
                     .selected_text(selected)
@@ -1870,21 +1951,21 @@ impl eframe::App for SubmarineApp {
                             self.settings.input_device = None;
                             self.settings.save();
                         }
-                        for device in self.devices.clone() {
+                        for (label, value) in self.devices.clone() {
                             if ui
                                 .selectable_label(
-                                    self.settings.input_device.as_deref() == Some(device.as_str()),
-                                    &device,
+                                    self.settings.input_device.as_deref() == Some(value.as_str()),
+                                    &label,
                                 )
                                 .clicked()
                             {
-                                self.settings.input_device = Some(device);
+                                self.settings.input_device = Some(value);
                                 self.settings.save();
                             }
                         }
                     });
                 if ui.button("Refresh devices").clicked() {
-                    self.devices = enumerate_input_devices();
+                    self.devices = enumerate_selectable_inputs();
                 }
 
                 // Linux routes through the automatic user-session virtual

@@ -12,6 +12,14 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    # macos-latest runners are the scarcest GitHub-hosted capacity: legs for
+    # this repo have queued 50-70 minutes with nothing else running, which
+    # made the PR merge gate measure runner availability instead of code
+    # health. Pull requests validate on ubuntu/windows (plus Devin Review and
+    # the Linux live-audio harness); macOS still runs on every main push and
+    # in the release packaging matrix, so platform breakage surfaces within
+    # the hour and always before a release.
+    if: matrix.os != 'macos-latest' || github.event_name == 'push'
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

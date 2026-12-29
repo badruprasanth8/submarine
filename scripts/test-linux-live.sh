@@ -154,10 +154,12 @@ def envelope_onset(path, rate):
     if peak <= 0:
         return None
     threshold = max(0.0005, peak * 0.05)
-    active = np.flatnonzero(energy > threshold)
-    if len(active) == 0:
+    active = (energy > threshold).astype(np.int32)
+    sustained = np.convolve(active, np.ones(5, dtype=np.int32), mode="valid")
+    starts = np.flatnonzero(sustained >= 5)
+    if len(starts) == 0:
         return None
-    return float(active[0] * width / rate)
+    return float(starts[0] * width / rate)
 
 input_onset = envelope_onset(sys.argv[1], 16_000)
 capture_onset = envelope_onset(sys.argv[2], 48_000)

@@ -1,0 +1,91 @@
+name: Release
+
+# Builds the no-admin install archives: extract anywhere and run, with the
+# ONNX Runtime library and model-download script bundled next to the binaries.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  ORT_VERSION: "1.22.0"
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: submarine-linux-x64.tar.gz
+            ort_asset: onnxruntime-linux-x64-1.22.0.tgz
+            ort_lib: libonnxruntime.so
+            ort_lib_versioned: libonnxruntime.so.1.22.0
+            binary_suffix: ""
+          - os: windows-latest
+            artifact: submarine-windows-x64.zip
+            ort_asset: onnxruntime-win-x64-1.22.0.zip
+            ort_lib: onnxruntime.dll
+            ort_lib_versioned: onnxruntime.dll
+            binary_suffix: ".exe"
+          - os: macos-latest
+            artifact: submarine-macos-arm64.tar.gz
+            ort_asset: onnxruntime-osx-arm64-1.22.0.tgz
+            ort_lib: libonnxruntime.dylib
+            ort_lib_versioned: libonnxruntime.1.22.0.dylib
+            binary_suffix: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo build --locked --release -p submarine-ui -p submarine-live
+
+      - name: Download ONNX Runtime (unix)
+        if: runner.os != 'Windows'
+        run: |
+          curl -fL --retry 3 -o ort.tgz "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${{ matrix.ort_asset }}"
+          mkdir -p ort-extract && tar xzf ort.tgz -C ort-extract
+      - name: Download ONNX Runtime (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v${{ env.ORT_VERSION }}/${{ matrix.ort_asset }}" -OutFile ort.zip
+          Expand-Archive ort.zip -DestinationPath ort-extract
+
+      - name: Assemble package (unix)
+        if: runner.os != 'Windows'
+        run: |
+          stage="submarine-package"
+          mkdir -p "$stage"
+          cp "target/release/submarine-ui${{ matrix.binary_suffix }}" "target/release/submarine-live${{ matrix.binary_suffix }}" "$stage/"
+          find ort-extract -name '${{ matrix.ort_lib_versioned }}' -not -path '*.dSYM*' -exec cp {} "$stage/${{ matrix.ort_lib }}" \; -quit
+          # Unversioned name is what the loader resolution looks for.
+          ls -la "$stage"
+          cp scripts/download-models.sh README.md LICENSE "$stage/" 2>/dev/null || true
+          tar czf "${{ matrix.artifact }}" -C "$stage" .
+      - name: Assemble package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "submarine-package"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/submarine-ui${{ matrix.binary_suffix }}", "target/release/submarine-live${{ matrix.binary_suffix }}" $stage
+          $ort = Get-ChildItem -Recurse ort-extract -Filter "${{ matrix.ort_lib_versioned }}" | Select-Object -First 1
+          Copy-Item $ort.FullName (Join-Path $stage "${{ matrix.ort_lib }}")
+          Copy-Item scripts/download-models.sh, README.md, LICENSE $stage -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$stage/*" -DestinationPath "${{ matrix.artifact }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.artifact }}
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact }}

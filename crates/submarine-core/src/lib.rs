@@ -3,6 +3,7 @@ pub mod enrich;
 pub mod gain;
 pub mod hardware;
 pub mod resample;
+pub mod runtime;
 pub mod voxlock;
 pub mod wav;
 

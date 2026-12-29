@@ -133,10 +133,29 @@ struct Engine {
     events: Receiver<EngineEvent>,
 }
 
+fn exe_binary_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
 impl Engine {
     fn start(settings: &Settings) -> anyhow::Result<Self> {
-        let binary =
-            std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| "submarine-live".to_string());
+        // Packaged installs place both binaries side by side; prefer the
+        // sibling over PATH so extraction anywhere just works.
+        let binary = std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| {
+                    exe.parent()
+                        .map(|dir| dir.join(exe_binary_name("submarine-live")))
+                })
+                .filter(|candidate| candidate.exists())
+                .map(|candidate| candidate.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "submarine-live".to_string())
+        });
         let mut command = Command::new(binary);
         command
             .arg(enrollment_argument(settings.mode))

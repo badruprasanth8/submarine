@@ -123,6 +123,7 @@ pub struct IsolationStream {
     buf: Option<Vec<f32>>,
     ola: Vec<f32>,
     env: Vec<f32>,
+    window: Vec<f32>,
     dropped: usize,
     n_in: usize,
     n_out: usize,
@@ -157,6 +158,7 @@ impl IsolationStream {
             buf: None,
             ola: vec![0.0; FFT_SIZE],
             env: vec![0.0; FFT_SIZE],
+            window: squared_hann_window(),
             dropped: 0,
             n_in: 0,
             n_out: 0,
@@ -170,7 +172,6 @@ impl IsolationStream {
 
     fn run_frames(&mut self, model: &mut VoxLock, frames_per_run: usize) -> Result<Vec<f32>> {
         let hop = model.hop;
-        let window = squared_hann_window();
         let mut out = Vec::new();
         loop {
             let buf_len = match &self.buf {
@@ -213,7 +214,7 @@ impl IsolationStream {
                 let offset = frame_index * hop;
                 for index in 0..FFT_SIZE {
                     self.ola[offset + index] += frames[[0, frame_index, index]];
-                    self.env[offset + index] += window[index];
+                    self.env[offset + index] += self.window[index];
                 }
             }
             let completed = frame_count * hop;

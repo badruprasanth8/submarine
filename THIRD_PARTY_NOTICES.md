@@ -36,7 +36,7 @@ ONNX Runtime is MIT licensed, Copyright Microsoft. The benchmark dynamically loa
 
 `rubato` is used for high-quality streaming sample-rate conversion and is dual-licensed MIT OR Apache-2.0, copyright Henrik Enquist and contributors.
 
-All Rust crate licenses must be inventoried before release. `Cargo.lock` is committed to make this audit reproducible.
+Rust crate licenses are checked by `scripts/check-licenses.py` in Linux CI. The current dependency tree uses permissive licenses or license alternatives that permit permissive use; any new or unreviewed license expression fails the check until a human audits it. `Cargo.lock` is committed to make this audit reproducible.
 
 ## Hush AI boundary
 

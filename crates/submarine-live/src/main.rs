@@ -237,11 +237,32 @@ where
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _| {
+            // Full-scale samples are digital clipping. Attenuated upstream
+            // clipping instead appears as a flat plateau near the top of the
+            // observed range, so count sustained near-identical hot runs too.
             let mut clipped_local = 0u64;
+            let mut prev1 = 0.0f32;
+            let mut prev2 = 0.0f32;
+            let mut plateau = 0u32;
             for sample in data.iter() {
-                if f32::from_sample(*sample).abs() >= 0.999 {
+                let value = f32::from_sample(*sample);
+                let magnitude = value.abs();
+                if magnitude >= 0.999 {
                     clipped_local += 1;
+                    plateau = 0;
+                } else {
+                    let flat = (value - prev1).abs() < 1e-4 && (prev1 - prev2).abs() < 1e-4;
+                    if flat && magnitude > 0.4 {
+                        plateau += 1;
+                        if plateau >= 3 {
+                            clipped_local += 1;
+                        }
+                    } else {
+                        plateau = 0;
+                    }
                 }
+                prev2 = prev1;
+                prev1 = value;
             }
             callback_stats
                 .total

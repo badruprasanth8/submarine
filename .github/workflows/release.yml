@@ -64,7 +64,7 @@ jobs:
           stage="submarine-package"
           mkdir -p "$stage"
           cp "target/release/submarine-ui${{ matrix.binary_suffix }}" "target/release/submarine-live${{ matrix.binary_suffix }}" "$stage/"
-          find ort-extract -name '${{ matrix.ort_lib_versioned }}' -exec cp {} "$stage/${{ matrix.ort_lib }}" \; -quit
+          find ort-extract -name '${{ matrix.ort_lib_versioned }}' -not -path '*.dSYM*' -exec cp {} "$stage/${{ matrix.ort_lib }}" \; -quit
           # Unversioned name is what the loader resolution looks for.
           ls -la "$stage"
           cp scripts/download-models.sh README.md LICENSE "$stage/" 2>/dev/null || true

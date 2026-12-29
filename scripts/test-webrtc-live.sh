@@ -21,10 +21,18 @@ record_ms=$(( (input_seconds + 2) * 1000 ))
 
 cargo build --release -q -p submarine-live
 ./scripts/setup-linux-virtual-mic.sh >/dev/null
+previous_default_source="$(pactl get-default-source 2>/dev/null || true)"
 pactl set-default-source clearvoice_microphone
 
 silence_wav="$(mktemp --suffix=.wav)"
-trap 'rm -f "$silence_wav"' EXIT
+restore_default_source() {
+  rm -f "$silence_wav"
+  if [[ -n "$previous_default_source" ]] && \
+     pactl list short sources 2>/dev/null | grep -q "$previous_default_source"; then
+    pactl set-default-source "$previous_default_source" 2>/dev/null || true
+  fi
+}
+trap restore_default_source EXIT
 python3 - "$seconds" "$silence_wav" <<'PY'
 import sys
 import wave

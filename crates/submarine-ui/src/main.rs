@@ -352,8 +352,14 @@ impl SubmarineApp {
     /// Live microphone level while enrolling: the user must see their voice
     /// move the bar before trusting that the enrollment captured anything.
     fn render_meter(&mut self, ui: &mut egui::Ui) {
+        if self.recorder.is_some() {
+            // egui repaints on demand; a live meter must drive its own
+            // clock or the bar freezes between interactions.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
         if let Some(recorder) = &self.recorder {
-            let peak = f32::from_bits(recorder.level.load(std::sync::atomic::Ordering::Relaxed));
+            let peak = f32::from_bits(recorder.level.swap(0, std::sync::atomic::Ordering::Relaxed));
             level_bar(ui, &mut self.meter_level, peak);
             if self.meter_level < 0.005 {
                 ui.label(
@@ -655,7 +661,10 @@ fn level_bar(ui: &mut egui::Ui, displayed: &mut f32, peak: f32) {
     if peak > *displayed {
         *displayed = peak;
     } else {
-        *displayed *= 0.92;
+        // 0.82 per repaint reaches silence in a couple of seconds — slow
+        // enough to read as a meter, fast enough that a noise pop cannot
+        // hide a dead microphone for the length of the enrollment.
+        *displayed *= 0.82;
     }
     let width = ui.available_width().min(360.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::hover());
@@ -770,8 +779,12 @@ fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<Enrol
     let stream = device.build_input_stream(
         &config,
         move |data: &[f32], _| {
+            // Peak-hold semantics: positive f32 bit patterns order like the
+            // values they encode, so fetch_max accumulates the loudest chunk
+            // since the last UI read instead of overwriting a loud syllable
+            // with whatever quieter chunk happened to arrive last.
             let peak = data.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
-            level_writer.store(peak.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            level_writer.fetch_max(peak.to_bits(), std::sync::atomic::Ordering::Relaxed);
             if let Ok(mut guard) = writer.lock() {
                 if channels == 1 {
                     guard.extend_from_slice(data);
@@ -1237,9 +1250,9 @@ impl eframe::App for SubmarineApp {
                             }
                         }
                     }
-                    self.render_meter(ui);
                     ui.label(&self.enrollment_status);
                 });
+                self.render_meter(ui);
 
                 // Group member management: enrolled voices are biometric data the
                 // user must be able to inspect and delete individually.

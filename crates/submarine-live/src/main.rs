@@ -364,6 +364,71 @@ impl InputCallbackStats {
     }
 }
 
+/// User-session virtual microphone provisioning through pactl, which works on
+/// both PulseAudio and PipeWire-pulse without administrator rights. The
+/// returned module ids are unloaded on clean shutdown; a hard kill leaves a
+/// harmless idle null sink that vanishes with the audio server.
+struct VirtualMic {
+    sink_module: Option<String>,
+    source_module: Option<String>,
+}
+
+impl VirtualMic {
+    fn create() -> Result<Self> {
+        let sink = std::process::Command::new("pactl")
+            .args([
+                "load-module",
+                "module-null-sink",
+                "sink_name=clearvoice_feed",
+                "sink_properties=device.description=Submarine_Processed",
+            ])
+            .output()?;
+        if !sink.status.success() {
+            return Err(anyhow!(
+                "pactl null-sink failed: {}",
+                String::from_utf8_lossy(&sink.stderr)
+            ));
+        }
+        let sink_module = String::from_utf8_lossy(&sink.stdout).trim().to_string();
+        let source = std::process::Command::new("pactl")
+            .args([
+                "load-module",
+                "module-virtual-source",
+                "source_name=clearvoice_microphone",
+                "master=clearvoice_feed.monitor",
+                "source_properties=device.description=Submarine_Microphone",
+            ])
+            .output()?;
+        if !source.status.success() {
+            // Best-effort cleanup of the sink before failing.
+            let _ = std::process::Command::new("pactl")
+                .args(["unload-module", &sink_module])
+                .output();
+            return Err(anyhow!(
+                "pactl virtual-source failed: {}",
+                String::from_utf8_lossy(&source.stderr)
+            ));
+        }
+        let source_module = String::from_utf8_lossy(&source.stdout).trim().to_string();
+        println!("virtual_microphone=clearvoice_microphone");
+        Ok(Self {
+            sink_module: Some(sink_module),
+            source_module: Some(source_module),
+        })
+    }
+
+    fn unload(&mut self) {
+        for module in [self.source_module.take(), self.sink_module.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = std::process::Command::new("pactl")
+                .args(["unload-module", &module])
+                .output();
+        }
+    }
+}
+
 fn build_output<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -504,21 +569,39 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
     }
     let host = cpal::default_host();
-    let pulse_input = host
-        .input_devices()?
-        .find(|device| device.name().is_ok_and(|name| name == "pulse"));
-    let input_device = match (pulse_input, input_source) {
-        (Some(device), _) => device,
-        (None, "default") => host
-            .default_input_device()
-            .ok_or_else(|| anyhow!("no input device"))?,
-        (None, name) => {
-            return Err(anyhow!(
-                "named input route '{name}' requires the PulseAudio/PipeWire 'pulse' input device"
-            ));
+    let requested_input = std::env::var("SUBMARINE_INPUT_DEVICE")
+        .ok()
+        .filter(|name| !name.is_empty());
+    let input_device = if let Some(name) = requested_input {
+        host.input_devices()?
+            .find(|device| device.name().is_ok_and(|n| n == name))
+            .ok_or_else(|| anyhow!("input device '{name}' not found"))?
+    } else {
+        let pulse_input = host
+            .input_devices()?
+            .find(|device| device.name().is_ok_and(|name| name == "pulse"));
+        match (pulse_input, input_source) {
+            (Some(device), _) => device,
+            (None, "default") => host
+                .default_input_device()
+                .ok_or_else(|| anyhow!("no input device"))?,
+            (None, name) => {
+                return Err(anyhow!(
+                    "named input route '{name}' requires the PulseAudio/PipeWire 'pulse' input device"
+                ));
+            }
         }
     };
 
+    let mut virtual_mic = None;
+    let output_sink = if output_sink == "virtual" {
+        virtual_mic = Some(VirtualMic::create()?);
+        // Give the audio server a moment to publish the new devices.
+        thread::sleep(Duration::from_millis(300));
+        "clearvoice_feed"
+    } else {
+        output_sink
+    };
     if output_sink != "default" {
         unsafe { std::env::set_var("PULSE_SINK", output_sink) };
     }
@@ -626,6 +709,11 @@ fn main() -> Result<()> {
     let prefill = output_rate as usize * prefill_ms / 1000;
 
     let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone());
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, stop);
+    }
     let output_started = Arc::new(AtomicBool::new(false));
     let input_dropped = Arc::new(AtomicU64::new(0));
     let worker_stop = stop.clone();
@@ -832,10 +920,32 @@ fn main() -> Result<()> {
     input_stream.play()?;
     output_stream.play()?;
     println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
-    thread::sleep(Duration::from_secs(seconds));
+    if seconds == 0 {
+        // Continuous production mode: run until SIGTERM/SIGINT sets the stop
+        // flag, and propagate worker failure instead of emitting silence.
+        while !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(500));
+            if worker.is_finished() {
+                // Fall through to the normal join below, which propagates the
+                // worker's error instead of emitting silence forever.
+                eprintln!("worker exited unexpectedly in continuous mode");
+                break;
+            }
+        }
+    } else {
+        // Interruptible timed sleep: SIGTERM should end the run promptly even
+        // in validation mode rather than waiting out the full deadline.
+        let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+        while std::time::Instant::now() < deadline && !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
     stop.store(true, Ordering::Release);
     drop(input_stream);
     drop(output_stream);
+    if let Some(mic) = &mut virtual_mic {
+        mic.unload();
+    }
     let (
         stream,
         processed_samples,

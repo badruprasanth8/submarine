@@ -11,3 +11,4 @@ anyhow = "1"
 cpal = "0.15"
 rtrb = "0.3"
 submarine-core = { path = "../submarine-core" }
+signal-hook = "0.3"

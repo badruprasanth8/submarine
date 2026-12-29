@@ -1,0 +1,729 @@
+//! Submarine tray application skeleton (issue #7).
+//!
+//! Pure-Rust egui interface — deliberately no Electron or embedded webview,
+//! because the legacy-hardware target cannot afford a browser runtime. The UI
+//! drives the `submarine-live` engine as a child process and parses its
+//! machine-readable output lines for status.
+
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum Profile {
+    Low,
+    Balanced,
+    Strong,
+}
+
+impl Profile {
+    fn as_env(&self) -> &'static str {
+        match self {
+            Profile::Low => "low",
+            Profile::Balanced => "balanced",
+            Profile::Strong => "strong",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum IsolationMode {
+    /// Only the enrolled voice passes.
+    Individual,
+    /// Enrolled voice plus recognized group members.
+    Group,
+    /// Group mode with no voice filtering — general noise suppression only.
+    GroupNoFilter,
+}
+
+impl IsolationMode {
+    fn label(&self) -> &'static str {
+        match self {
+            IsolationMode::Individual => "Individual (only my voice)",
+            IsolationMode::Group => "Group (my team)",
+            IsolationMode::GroupNoFilter => "Group, no voice filter",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Settings {
+    profile: Profile,
+    mode: IsolationMode,
+    input_device: Option<String>,
+    start_with_computer: bool,
+    minimize_to_tray: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            profile: Profile::Balanced,
+            mode: IsolationMode::Individual,
+            input_device: None,
+            start_with_computer: false,
+            minimize_to_tray: true,
+        }
+    }
+}
+
+fn private_config_dir() -> PathBuf {
+    let mut dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    dir.push(".config/submarine");
+    let _ = std::fs::create_dir_all(&dir);
+    // Enrollment audio is biometric data: the directory must not be
+    // traversable by other local users regardless of umask.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    dir
+}
+
+impl Settings {
+    fn path() -> PathBuf {
+        let mut dir = private_config_dir();
+        dir.push("settings.json");
+        dir
+    }
+
+    fn load() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self) {
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), text);
+        }
+    }
+}
+
+enum EngineEvent {
+    Line(String),
+    Exited,
+}
+
+struct Engine {
+    child: Child,
+    events: Receiver<EngineEvent>,
+}
+
+impl Engine {
+    fn start(settings: &Settings) -> anyhow::Result<Self> {
+        let binary =
+            std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| "submarine-live".to_string());
+        let mut command = Command::new(binary);
+        command
+            .arg(enrollment_argument(settings.mode))
+            // seconds=0: continuous mode, runs until stopped.
+            .arg("0")
+            .arg("default")
+            // Production output: user-session virtual microphone that
+            // meeting apps select as their input.
+            .arg("virtual")
+            .env("SUBMARINE_PROFILE", settings.profile.as_env())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(device) = &settings.input_device {
+            command.env("SUBMARINE_INPUT_DEVICE", device);
+        }
+        let mut child = command.spawn()?;
+        let (tx, rx) = mpsc::channel();
+        if let Some(stdout) = child.stdout.take() {
+            let tx = tx.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(EngineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(EngineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Ok(Engine { child, events: rx })
+    }
+
+    fn stop(&mut self) {
+        // SIGTERM first: the engine unloads its virtual microphone modules on
+        // the clean shutdown path. Fall back to SIGKILL only if it ignores us.
+        #[cfg(unix)]
+        {
+            unsafe {
+                libc::kill(self.child.id() as i32, libc::SIGTERM);
+            }
+            for _ in 0..20 {
+                if self.child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Some(exit_status) when the child has exited on its own.
+    fn exited(&mut self) -> Option<bool> {
+        self.child.try_wait().ok().flatten().map(|_| true)
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Never leave a microphone-capturing child behind when the window
+        // closes without an explicit stop.
+        self.stop();
+    }
+}
+
+struct SubmarineApp {
+    settings: Settings,
+    engine: Option<Engine>,
+    engine_log: Vec<String>,
+    device_state: String,
+    input_warnings: String,
+    devices: Vec<String>,
+    enrollment_status: String,
+    recorder: Option<EnrollmentRecorder>,
+    restart_attempts: u32,
+    next_restart_at: Option<std::time::Instant>,
+    user_stopped: bool,
+}
+
+impl SubmarineApp {
+    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        Self {
+            settings: Settings::load(),
+            engine: None,
+            engine_log: Vec::new(),
+            device_state: "stopped".to_string(),
+            input_warnings: "none".to_string(),
+            devices: enumerate_input_devices(),
+            enrollment_status: if enrollment_path().exists() {
+                "enrolled".to_string()
+            } else {
+                "not enrolled — record at least 3 s of your voice".to_string()
+            },
+            recorder: None,
+            restart_attempts: 0,
+            next_restart_at: None,
+            user_stopped: true,
+        }
+    }
+
+    fn start_engine(&mut self) {
+        self.user_stopped = false;
+        self.restart_attempts = 0;
+        self.settings.save();
+        match Engine::start(&self.settings) {
+            Ok(engine) => {
+                self.engine = Some(engine);
+                self.device_state = "starting".to_string();
+            }
+            Err(error) => {
+                self.engine_log.push(format!("start failed: {error}"));
+            }
+        }
+    }
+
+    fn schedule_restart(&mut self, reason: String) {
+        // Exponential backoff capped at 30 s and 6 attempts; afterwards the
+        // user must restart manually so a permanently missing device does not
+        // loop forever.
+        if self.restart_attempts >= 6 {
+            self.device_state = "failed — restart manually".to_string();
+            self.engine_log
+                .push("giving up after 6 restart attempts".to_string());
+            self.user_stopped = true;
+            return;
+        }
+        let backoff_secs = 2u64.pow(self.restart_attempts).min(30);
+        self.next_restart_at =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(backoff_secs));
+        self.engine_log
+            .push(format!("{reason}; restarting in {backoff_secs}s"));
+    }
+
+    fn stop_engine(&mut self) {
+        self.user_stopped = true;
+        self.next_restart_at = None;
+        if let Some(mut engine) = self.engine.take() {
+            engine.stop();
+        }
+        self.device_state = "stopped".to_string();
+    }
+
+    /// In group mode with an existing primary enrollment, recordings append
+    /// to member slots; otherwise they (over)write the primary enrollment.
+    /// Returns None when every group slot is occupied — no silent overwrites.
+    fn next_enrollment_slot(&self) -> Option<PathBuf> {
+        if self.settings.mode != IsolationMode::Group || !enrollment_path().exists() {
+            return Some(enrollment_path());
+        }
+        let dir = private_config_dir();
+        for index in 2..=8 {
+            let candidate = dir.join(format!("enrollment_{index}.wav"));
+            if !candidate.exists() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    fn pump_engine_events(&mut self) {
+        // Scheduled restart after an unexpected exit (device loss recovery).
+        if self.engine.is_none()
+            && !self.user_stopped
+            && let Some(instant) = self.next_restart_at
+            && std::time::Instant::now() >= instant
+        {
+            self.next_restart_at = None;
+            self.restart_attempts += 1;
+            match Engine::start(&self.settings) {
+                Ok(engine) => {
+                    self.engine = Some(engine);
+                    self.device_state = "restarting".to_string();
+                    self.engine_log.push(format!(
+                        "engine restarted automatically (attempt {})",
+                        self.restart_attempts
+                    ));
+                }
+                Err(error) => {
+                    self.schedule_restart(format!("restart failed: {error}"));
+                }
+            }
+        }
+        // Detect unexpected child exit.
+        let exited = self
+            .engine
+            .as_mut()
+            .map(|engine| engine.exited().unwrap_or(false))
+            .unwrap_or(false);
+        if exited {
+            self.engine = None;
+            if !self.user_stopped {
+                self.device_state = "reconnecting".to_string();
+                self.schedule_restart("engine exited unexpectedly".to_string());
+            } else {
+                self.device_state = "stopped".to_string();
+            }
+        }
+        let Some(engine) = &self.engine else { return };
+        while let Ok(event) = engine.events.try_recv() {
+            match event {
+                EngineEvent::Line(line) => {
+                    if let Some(state) = line.strip_prefix("device_state=") {
+                        self.device_state = state.to_string();
+                    }
+                    if let Some(warnings) = line.strip_prefix("input_warnings=") {
+                        self.input_warnings = warnings.to_string();
+                    }
+                    self.engine_log.push(line);
+                    if self.engine_log.len() > 200 {
+                        self.engine_log.remove(0);
+                    }
+                }
+                EngineEvent::Exited => {
+                    self.device_state = "stopped".to_string();
+                }
+            }
+        }
+    }
+}
+
+// ---- enrollment recording ----
+
+use std::sync::{Arc, Mutex};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+/// Records enrollment audio at 16 kHz mono — the exact format the engine's
+/// enrollment path requires. Runs in the background; `stop` writes the wav.
+struct EnrollmentRecorder {
+    stream: cpal::Stream,
+    samples: Arc<Mutex<Vec<f32>>>,
+    source_rate: usize,
+}
+
+/// Crude but adequate resampling for enrollment speech: linear interpolation.
+/// Aliasing risk is acceptable here because microphone speech is already
+/// band-limited in practice, and enrollment tolerates minor spectral error.
+fn resample_to_16k(samples: &[f32], source_rate: usize) -> Vec<f32> {
+    if source_rate == 16_000 {
+        return samples.to_vec();
+    }
+    let ratio = source_rate as f64 / 16_000.0;
+    let out_len = (samples.len() as f64 / ratio) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for index in 0..out_len {
+        let position = index as f64 * ratio;
+        let base = position.floor() as usize;
+        let frac = (position - base as f64) as f32;
+        let a = samples.get(base).copied().unwrap_or(0.0);
+        let b = samples.get(base + 1).copied().unwrap_or(a);
+        out.push(a + (b - a) * frac);
+    }
+    out
+}
+
+fn enrollment_path() -> PathBuf {
+    let mut dir = private_config_dir();
+    dir.push("enrollment.wav");
+    dir
+}
+
+fn write_wav16(path: &std::path::Path, samples: &[f32]) -> anyhow::Result<()> {
+    // Write beside the target and rename atomically, so a failure never
+    // destroys a previously saved enrollment.
+    let tmp = path.with_extension("wav.tmp");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    {
+        let mut writer = hound::WavWriter::create(&tmp, spec)?;
+        for sample in samples {
+            writer.write_sample(*sample)?;
+        }
+        writer.finalize()?;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<EnrollmentRecorder> {
+    let host = cpal::default_host();
+    let device = match device_name {
+        Some(name) => host
+            .input_devices()?
+            .find(|device| device.name().map(|n| n == name).unwrap_or(false))
+            .ok_or_else(|| anyhow::anyhow!("input device {name} not found"))?,
+        None => host
+            .default_input_device()
+            .ok_or_else(|| anyhow::anyhow!("no default input device"))?,
+    };
+    // Most microphones cannot capture 16 kHz mono directly, so record in the
+    // device's default configuration and resample/downmix to what the
+    // enrollment model needs.
+    let supported = device.default_input_config()?;
+    let channels = supported.channels() as usize;
+    let source_rate = supported.sample_rate().0 as usize;
+    let config: cpal::StreamConfig = supported.into();
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let writer = samples.clone();
+    let stream = device.build_input_stream(
+        &config,
+        move |data: &[f32], _| {
+            if let Ok(mut guard) = writer.lock() {
+                if channels == 1 {
+                    guard.extend_from_slice(data);
+                } else {
+                    for frame in data.chunks_exact(channels) {
+                        guard.push(frame.iter().sum::<f32>() / channels as f32);
+                    }
+                }
+            }
+        },
+        move |error| eprintln!("enrollment stream error: {error}"),
+        None,
+    )?;
+    stream.play()?;
+    Ok(EnrollmentRecorder {
+        stream,
+        samples,
+        source_rate,
+    })
+}
+
+fn enumerate_input_devices() -> Vec<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let mut names = Vec::new();
+    if let Ok(devices) = host.input_devices() {
+        for device in devices {
+            if let Ok(name) = device.name() {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+impl eframe::App for SubmarineApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pump_engine_events();
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Submarine");
+            ui.label("Real-time voice isolation for calls");
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                let running = self.engine.is_some();
+                let button = if running {
+                    "Stop engine"
+                } else {
+                    "Start engine"
+                };
+                if ui.button(button).clicked() {
+                    if running {
+                        self.stop_engine();
+                    } else {
+                        self.start_engine();
+                    }
+                }
+                ui.label(format!("state: {}", self.device_state));
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label("Performance profile");
+            ui.horizontal(|ui| {
+                for (profile, label, hint) in [
+                    (Profile::Low, "Low", "oldest hardware, least CPU"),
+                    (Profile::Balanced, "Balanced", "default"),
+                    (Profile::Strong, "Strong", "best quality, more CPU"),
+                ] {
+                    if ui
+                        .radio_value(&mut self.settings.profile, profile, label)
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        self.settings.save();
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.label("Isolation mode");
+            egui::ComboBox::from_id_salt("mode")
+                .selected_text(self.settings.mode.label())
+                .show_ui(ui, |ui| {
+                    for mode in [
+                        IsolationMode::Individual,
+                        IsolationMode::Group,
+                        IsolationMode::GroupNoFilter,
+                    ] {
+                        ui.selectable_value(&mut self.settings.mode, mode, mode.label());
+                    }
+                });
+
+            ui.add_space(4.0);
+            ui.label("Input device");
+            let selected = self
+                .settings
+                .input_device
+                .clone()
+                .unwrap_or_else(|| "system default".to_string());
+            egui::ComboBox::from_id_salt("device")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(self.settings.input_device.is_none(), "system default")
+                        .clicked()
+                    {
+                        self.settings.input_device = None;
+                        self.settings.save();
+                    }
+                    for device in self.devices.clone() {
+                        if ui
+                            .selectable_label(
+                                self.settings.input_device.as_deref() == Some(device.as_str()),
+                                &device,
+                            )
+                            .clicked()
+                        {
+                            self.settings.input_device = Some(device);
+                            self.settings.save();
+                        }
+                    }
+                });
+            if ui.button("Refresh devices").clicked() {
+                self.devices = enumerate_input_devices();
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label("Voice enrollment");
+            ui.horizontal(|ui| {
+                let recording = self.recorder.is_some();
+                let label = if recording {
+                    "Stop and save"
+                } else {
+                    "Record enrollment"
+                };
+                if ui.button(label).clicked() {
+                    if recording {
+                        if let Some(recorder) = self.recorder.take() {
+                            drop(recorder.stream);
+                            let recorded = recorder
+                                .samples
+                                .lock()
+                                .map(|s| s.clone())
+                                .unwrap_or_default();
+                            let seconds = recorded.len() as f32 / recorder.source_rate as f32;
+                            let samples = resample_to_16k(&recorded, recorder.source_rate);
+                            self.enrollment_status = if seconds < 3.0 {
+                                format!("too short ({seconds:.1}s) — need at least 3 s of speech")
+                            } else {
+                                let Some(target) = self.next_enrollment_slot() else {
+                                    self.enrollment_status =
+                                        "group full (8 members) — delete a member file first"
+                                            .to_string();
+                                    return;
+                                };
+                                match write_wav16(&target, &samples) {
+                                    Ok(()) => format!(
+                                        "enrolled ({seconds:.1}s) as {}",
+                                        target
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default()
+                                    ),
+                                    Err(error) => format!("save failed: {error}"),
+                                }
+                            };
+                        }
+                    } else if self.recorder.is_none() && self.next_enrollment_slot().is_none() {
+                        self.enrollment_status =
+                            "group full (8 members) — delete a member file first".to_string();
+                    } else {
+                        match start_enrollment_recording(self.settings.input_device.as_deref()) {
+                            Ok(recorder) => {
+                                self.recorder = Some(recorder);
+                                self.enrollment_status = "recording… speak naturally".to_string();
+                            }
+                            Err(error) => {
+                                self.enrollment_status = format!("record failed: {error}");
+                            }
+                        }
+                    }
+                }
+                ui.label(&self.enrollment_status);
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            if ui
+                .checkbox(
+                    &mut self.settings.start_with_computer,
+                    "Start with computer",
+                )
+                .changed()
+            {
+                apply_autostart(self.settings.start_with_computer);
+                self.settings.save();
+            }
+            if ui
+                .checkbox(&mut self.settings.minimize_to_tray, "Minimize to tray")
+                .changed()
+            {
+                self.settings.save();
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(format!("input warnings: {}", self.input_warnings));
+            ui.label("Engine log");
+            egui::ScrollArea::vertical()
+                .max_height(160.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in &self.engine_log {
+                        ui.monospace(line);
+                    }
+                });
+        });
+    }
+}
+
+/// freedesktop autostart: user-session only, no admin rights required.
+fn apply_autostart(enable: bool) {
+    let mut dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    dir.push(".config/autostart");
+    let path = dir.join("submarine.desktop");
+    if enable {
+        let _ = std::fs::create_dir_all(&dir);
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "submarine-ui".to_string());
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=Submarine\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
+        );
+        let _ = std::fs::write(path, entry);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Resolves the enrollment argument for the engine from the isolation mode:
+/// individual uses the single enrollment, group comma-joins every enrolled
+/// member recording, group-no-filter uses the engine's passthrough mode.
+fn enrollment_argument(mode: IsolationMode) -> PathBuf {
+    match mode {
+        IsolationMode::Individual => enrollment_path(),
+        IsolationMode::GroupNoFilter => PathBuf::from("passthrough"),
+        IsolationMode::Group => {
+            let mut members = vec![enrollment_path()];
+            let dir = private_config_dir();
+            for index in 2..=8 {
+                let member = dir.join(format!("enrollment_{index}.wav"));
+                if member.exists() {
+                    members.push(member);
+                }
+            }
+            PathBuf::from(
+                members
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        }
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([480.0, 640.0])
+            .with_title("Submarine"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "submarine",
+        options,
+        Box::new(|cc| Ok(Box::new(SubmarineApp::new(cc)))),
+    )
+}

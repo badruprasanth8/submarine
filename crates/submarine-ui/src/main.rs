@@ -925,8 +925,13 @@ impl eframe::App for SubmarineApp {
                     self.devices = enumerate_input_devices();
                 }
 
-                ui.add_space(4.0);
-                ui.label("Output device");
+                // Linux routes through the automatic user-session virtual
+                // microphone; explicit output selection only makes sense on
+                // Windows/macOS, where cpal device names are not PulseAudio
+                // sink names and the engine's named-route lookup applies.
+                if cfg!(not(target_os = "linux")) {
+                    ui.add_space(4.0);
+                    ui.label("Output device");
                 let output_selected = self
                     .settings
                     .output_device
@@ -959,9 +964,10 @@ impl eframe::App for SubmarineApp {
                             }
                         }
                     });
-                ui.label(
-                    "Pick your virtual cable's playback device on Windows/macOS;                      the automatic virtual microphone is Linux-only",
-                );
+                    ui.label(
+                        "Pick your virtual cable's playback device (for example 'CABLE Input' on Windows)",
+                    );
+                }
 
                 ui.add_space(8.0);
                 ui.separator();

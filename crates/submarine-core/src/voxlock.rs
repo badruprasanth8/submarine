@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use crate::wav::ENROLLMENT_SAMPLES;
-use crate::{FFT_SIZE, HOP_DEFAULT, OUTPUT_GAIN, STARTUP_PADDING};
+use crate::{FFT_SIZE, HOP_DEFAULT, MODEL_OUTPUT_SCALE, STARTUP_PADDING};
 
 fn ort_error<T, E: std::fmt::Debug>(result: std::result::Result<T, E>) -> Result<T> {
     result.map_err(|error| anyhow!("{error:?}"))
@@ -236,7 +236,11 @@ impl IsolationStream {
 
             let cut = self.dropped.min(rendered.len());
             self.dropped -= cut;
-            out.extend(rendered[cut..].iter().map(|sample| sample * OUTPUT_GAIN));
+            out.extend(
+                rendered[cut..]
+                    .iter()
+                    .map(|sample| sample * MODEL_OUTPUT_SCALE),
+            );
         }
         Ok(out)
     }
@@ -308,7 +312,7 @@ impl IsolationStream {
                 } else {
                     1.0
                 }
-                * OUTPUT_GAIN;
+                * MODEL_OUTPUT_SCALE;
             rendered.push(sample);
         }
         let remaining = self.n_in.saturating_sub(self.n_out);

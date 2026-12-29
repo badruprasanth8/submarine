@@ -8,7 +8,9 @@ pub const SAMPLE_RATE: usize = 16_000;
 pub const FFT_SIZE: usize = 512;
 pub const STARTUP_PADDING: usize = 256;
 pub const HOP_DEFAULT: usize = 256;
-pub const OUTPUT_GAIN: f32 = -0.5;
+// The x7 network is trained with a scale-invariant loss and returns an
+// inverted, approximately 2x-amplitude signal. This scale restores polarity and level.
+pub const MODEL_OUTPUT_SCALE: f32 = -0.5;
 
 pub use acceleration::{
     RuntimePlan, RuntimeTier, recommend_runtime_plan, resolve_available_chunk_file,

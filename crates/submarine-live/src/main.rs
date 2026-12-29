@@ -167,6 +167,7 @@ struct OutputStats {
     underruns: Arc<AtomicU64>,
     stale_drops: Arc<AtomicU64>,
     callback_frames: Arc<AtomicU64>,
+    consumed_frames: Arc<AtomicU64>,
     first_underrun_frame: Arc<AtomicU64>,
     last_underrun_frame: Arc<AtomicU64>,
 }
@@ -177,6 +178,7 @@ impl OutputStats {
             underruns: Arc::new(AtomicU64::new(0)),
             stale_drops: Arc::new(AtomicU64::new(0)),
             callback_frames: Arc::new(AtomicU64::new(0)),
+            consumed_frames: Arc::new(AtomicU64::new(0)),
             first_underrun_frame: Arc::new(AtomicU64::new(u64::MAX)),
             last_underrun_frame: Arc::new(AtomicU64::new(0)),
         }
@@ -230,7 +232,10 @@ fn build_output<T: SizedSample + FromSample<f32>>(
             for frame in data.chunks_mut(channels) {
                 let frame_number = stats.callback_frames.fetch_add(1, Ordering::Relaxed) + 1;
                 let sample = match consumer.pop() {
-                    Ok(sample) => sample,
+                    Ok(sample) => {
+                        stats.consumed_frames.fetch_add(1, Ordering::Relaxed);
+                        sample
+                    }
                     Err(_) => {
                         if output_started.load(Ordering::Acquire) {
                             stats.underruns.fetch_add(1, Ordering::Relaxed);
@@ -591,12 +596,13 @@ fn main() -> Result<()> {
         processed_samples as f32 / SAMPLE_RATE as f32
     );
     println!(
-        "input_dropped={} output_dropped={} stale_output_dropped={} output_underruns={} output_callbacks={}",
+        "input_dropped={} output_dropped={} stale_output_dropped={} output_underruns={} output_callbacks={} output_consumed={}",
         input_dropped.load(Ordering::Relaxed),
         output_dropped,
         output_stats.stale_drops.load(Ordering::Relaxed),
         output_stats.underruns.load(Ordering::Relaxed),
-        output_stats.callback_frames.load(Ordering::Relaxed)
+        output_stats.callback_frames.load(Ordering::Relaxed),
+        output_stats.consumed_frames.load(Ordering::Relaxed)
     );
     let first_underrun = output_stats.first_underrun_frame.load(Ordering::Relaxed);
     if first_underrun != u64::MAX {

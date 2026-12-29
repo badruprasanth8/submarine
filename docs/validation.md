@@ -36,21 +36,22 @@ After correcting PCM16 WAV scaling, the Rust streaming prototype matched the Pyt
 
 The validation spike demonstrated Rust streaming inference, Linux virtual microphone capture, and browser/WebRTC consumption of the virtual microphone.
 
-The first independent `submarine-live` implementation now demonstrates the same path without copying Hush AI's resampler or drift-controller implementation. A five minute virtual-device run on the development VM used the automatically selected balanced plan (`chunk_int8.ort`, 20 ms frames, one inference thread):
+The independent `submarine-live` implementation demonstrates the same path without copying Hush AI's resampler or drift-controller implementation. The current harness uses native 48 kHz mono input into Submarine's resampler and 48 kHz mono output through the virtual microphone path.
 
-- Input format: 16 kHz mono through PulseAudio.
-- Output format: 48 kHz mono through the virtual microphone path.
-- Runtime: 304 seconds requested; 302.18 seconds processed.
-- Input drops: 0.
-- Output queue drops: 0.
-- Output callback underruns: 3,198 samples, about 66.6 ms total over five minutes.
-- Inference time: p50 3.16 ms, p95 8.80 ms, max 50.45 ms per 20 ms frame.
+Three 10 second PI-controlled runs on the development VM were healthy:
 
-A shorter run with fixed 20 ms device buffers reported an output queue level of 15.9 ms minimum, 35.6 ms average, and 53.2 ms maximum, with 978 underrun samples (about 20 ms) over the roughly 10 seconds of processed input. Its envelope-onset estimate was 80 ms end-to-end through the virtual-device harness. That estimate includes device buffering and model startup behavior; it is a repeatable harness metric, not a precise cross-correlation measurement.
+- Input/output/stale queue drops: 0 in all three runs.
+- Output callback underruns: 0 in all three runs.
+- Envelope cross-correlation latency: 100–120 ms; envelope score 0.864–0.869.
+- Output queue level: 50.6–53.8 ms average.
+- Final drift correction: -27.9, 59.9, and 252.5 ppm.
+- Inference time in the best current five minute run: p50 3.30 ms, p95 10.71 ms, max 36.07 ms per 20 ms frame.
 
-Very small requested buffers are not assumed to be valid: a rejected 5 ms input buffer is probed before startup and falls back to the backend default rather than failing the microphone stream. Buffer duration is calculated from the negotiated device rate, not merely the preferred rate.
+A five minute native-rate run still failed the long-duration gate: 302.32 seconds processed, 0 input drops, 5 output underruns, 8,700 output drops, and 364,773 stale-output drops (about 7.6 seconds of audio). The output queue repeatedly reached the 2 second ring capacity and the PI correction saturated at 1,000 ppm. This failure is important evidence, not something to hide. The PulseAudio null-sink harness can have unstable virtual clock behavior that is not representative of real microphones or PipeWire, but the implementation still must prove bounded recovery before Gate 3 can pass.
 
-This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, real microphones, higher-quality resampling, precise latency measurement, and robust clock drift still need validation. The long-run counter evidence is promising, but waveform alignment/drift was not measured in that run.
+The telemetry now distinguishes output callback frames from actually consumed frames so future runs can separate buffering silence from real device consumption. Very small requested buffers are not assumed to be valid: a rejected 5 ms input buffer is probed before startup and falls back to the backend default rather than failing the microphone stream. Buffer duration is calculated from the negotiated device rate, not merely the preferred rate.
+
+This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, real microphones, PipeWire behavior, precise latency measurement, and robust long-run clock recovery still need validation.
 
 ### Legacy CPU proxy
 

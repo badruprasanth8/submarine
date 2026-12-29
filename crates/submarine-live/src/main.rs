@@ -26,6 +26,10 @@ impl QueueDrift {
         }
     }
 
+    fn correction(&self) -> f64 {
+        self.correction_ppm
+    }
+
     fn update(&mut self, queued: usize, output_rate: u32, elapsed_seconds: f64) -> f64 {
         let error = queued as f64 / output_rate as f64 - self.target_seconds;
         let alpha = elapsed_seconds / (2.0 + elapsed_seconds);
@@ -154,12 +158,30 @@ where
     )?)
 }
 
+#[derive(Clone)]
+struct OutputStats {
+    underruns: Arc<AtomicU64>,
+    callback_frames: Arc<AtomicU64>,
+    first_underrun_frame: Arc<AtomicU64>,
+    last_underrun_frame: Arc<AtomicU64>,
+}
+
+impl OutputStats {
+    fn new() -> Self {
+        Self {
+            underruns: Arc::new(AtomicU64::new(0)),
+            callback_frames: Arc::new(AtomicU64::new(0)),
+            first_underrun_frame: Arc::new(AtomicU64::new(u64::MAX)),
+            last_underrun_frame: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
 fn build_output<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut consumer: rtrb::Consumer<f32>,
-    underruns: Arc<AtomicU64>,
-    callback_frames: Arc<AtomicU64>,
+    stats: OutputStats,
     output_started: Arc<AtomicBool>,
 ) -> Result<cpal::Stream> {
     let channels = config.channels as usize;
@@ -167,12 +189,18 @@ fn build_output<T: SizedSample + FromSample<f32>>(
         config,
         move |data: &mut [T], _| {
             for frame in data.chunks_mut(channels) {
-                callback_frames.fetch_add(1, Ordering::Relaxed);
+                let frame_number = stats.callback_frames.fetch_add(1, Ordering::Relaxed) + 1;
                 let sample = match consumer.pop() {
                     Ok(sample) => sample,
                     Err(_) => {
                         if output_started.load(Ordering::Acquire) {
-                            underruns.fetch_add(1, Ordering::Relaxed);
+                            stats.underruns.fetch_add(1, Ordering::Relaxed);
+                            stats
+                                .first_underrun_frame
+                                .fetch_min(frame_number, Ordering::Relaxed);
+                            stats
+                                .last_underrun_frame
+                                .fetch_max(frame_number, Ordering::Relaxed);
                         }
                         0.0
                     }
@@ -418,12 +446,12 @@ fn main() -> Result<()> {
             queue_sum,
             queue_min,
             queue_max,
+            drift.correction(),
         ))
     });
 
     let input_dropped = Arc::new(AtomicU64::new(0));
-    let output_underruns = Arc::new(AtomicU64::new(0));
-    let callback_frames = Arc::new(AtomicU64::new(0));
+    let output_stats = OutputStats::new();
     let input_stream = match input_format {
         SampleFormat::F32 => build_input::<f32>(
             &input_device,
@@ -450,24 +478,21 @@ fn main() -> Result<()> {
             &output_device,
             &output_config,
             output_rx,
-            output_underruns.clone(),
-            callback_frames.clone(),
+            output_stats.clone(),
             output_started.clone(),
         )?,
         SampleFormat::I16 => build_output::<i16>(
             &output_device,
             &output_config,
             output_rx,
-            output_underruns.clone(),
-            callback_frames.clone(),
+            output_stats.clone(),
             output_started.clone(),
         )?,
         SampleFormat::U16 => build_output::<u16>(
             &output_device,
             &output_config,
             output_rx,
-            output_underruns.clone(),
-            callback_frames.clone(),
+            output_stats.clone(),
             output_started.clone(),
         )?,
         format => return Err(anyhow!("unsupported output format {format:?}")),
@@ -488,6 +513,7 @@ fn main() -> Result<()> {
         queue_sum,
         queue_min,
         queue_max,
+        final_correction_ppm,
     ) = worker.join().map_err(|_| anyhow!("worker panicked"))??;
     let summary = stream.stats().summary();
     println!(
@@ -498,9 +524,17 @@ fn main() -> Result<()> {
         "input_dropped={} output_dropped={} output_underruns={} output_callbacks={}",
         input_dropped.load(Ordering::Relaxed),
         output_dropped,
-        output_underruns.load(Ordering::Relaxed),
-        callback_frames.load(Ordering::Relaxed)
+        output_stats.underruns.load(Ordering::Relaxed),
+        output_stats.callback_frames.load(Ordering::Relaxed)
     );
+    let first_underrun = output_stats.first_underrun_frame.load(Ordering::Relaxed);
+    if first_underrun != u64::MAX {
+        println!(
+            "output_underrun_window_s first={:.3} last={:.3}",
+            first_underrun as f64 / output_rate as f64,
+            output_stats.last_underrun_frame.load(Ordering::Relaxed) as f64 / output_rate as f64
+        );
+    }
     if queue_observations > 0 {
         let average = queue_sum as f64 / queue_observations as f64;
         println!(
@@ -509,6 +543,7 @@ fn main() -> Result<()> {
             average * 1000.0 / output_rate as f64,
             queue_max as f64 * 1000.0 / output_rate as f64
         );
+        println!("drift_correction_ppm={final_correction_ppm:.1}");
     }
     println!(
         "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",

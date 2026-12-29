@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
-    IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
+    IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
     fit_enrollment_sample, read_wav, resolve_available_chunk_file, resolve_profile_plan, write_wav,
 };
 
@@ -174,6 +174,10 @@ fn main() -> Result<()> {
     }
     out.extend(stream.flush(&mut model)?);
     out.truncate(mix.len());
+    let mut gain = OutputGain::new();
+    for frame in out.chunks_mut(1024) {
+        gain.apply(frame);
+    }
     let elapsed = started.elapsed().as_secs_f32();
     write_wav(Path::new(out_path), &out)?;
 

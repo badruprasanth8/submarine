@@ -480,6 +480,24 @@ fn enrollment_path() -> PathBuf {
     dir
 }
 
+/// Existing enrollment recordings as (member index, path), primary first.
+/// Member numbering matches the engine's enrollment_2..8.wav slot scheme.
+fn enrollment_members() -> Vec<(u32, PathBuf)> {
+    let mut members = Vec::new();
+    let primary = enrollment_path();
+    if primary.exists() {
+        members.push((1, primary));
+    }
+    let dir = private_config_dir();
+    for index in 2..=8u32 {
+        let candidate = dir.join(format!("enrollment_{index}.wav"));
+        if candidate.exists() {
+            members.push((index, candidate));
+        }
+    }
+    members
+}
+
 fn write_wav16(path: &std::path::Path, samples: &[f32]) -> anyhow::Result<()> {
     // Write beside the target and rename atomically, so a failure never
     // destroys a previously saved enrollment.
@@ -877,6 +895,44 @@ impl eframe::App for SubmarineApp {
                 }
                 ui.label(&self.enrollment_status);
             });
+
+            // Group member management: enrolled voices are biometric data the
+            // user must be able to inspect and delete individually.
+            let members = enrollment_members();
+            if !members.is_empty() {
+                ui.add_space(4.0);
+                ui.label("Enrolled voices");
+                let mut remove: Option<PathBuf> = None;
+                for (index, path) in &members {
+                    ui.horizontal(|ui| {
+                        let role = if *index == 1 { "you" } else { "member" };
+                        ui.label(format!(
+                            "{role} — {}",
+                            path.file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default()
+                        ));
+                        if ui.small_button("delete").clicked() {
+                            remove = Some(path.clone());
+                        }
+                    });
+                }
+                if let Some(path) = remove {
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => {
+                            self.enrollment_status = format!(
+                                "removed {}",
+                                path.file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_default()
+                            );
+                        }
+                        Err(error) => {
+                            self.enrollment_status = format!("delete failed: {error}");
+                        }
+                    }
+                }
+            }
 
             ui.add_space(8.0);
             ui.separator();

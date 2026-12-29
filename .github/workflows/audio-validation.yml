@@ -132,6 +132,10 @@ jobs:
             --input-wav validation-audio/input_mixture.wav \
             --json-out validation-artifacts/webrtc-metrics.json
 
+
+      - name: Run offline quality validation
+        run: ./scripts/test-offline-quality.sh validation-audio validation-artifacts/offline-quality
+
       - name: Run benchmark matrix
         run: |
           ./scripts/benchmark-matrix.sh \

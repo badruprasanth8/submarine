@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mix="${1:-test_5s.wav}"
+enrollment="${2:-target_enroll.wav}"
+output_dir="${3:-benchmark-matrix}"
+
+if [[ -z "${ORT_DYLIB_PATH:-}" ]]; then
+  echo "Set ORT_DYLIB_PATH to the ONNX Runtime shared library first" >&2
+  exit 2
+fi
+
+cargo build --release -q -p submarine-bench
+mkdir -p "$output_dir"
+
+for chunk_file in chunk_q8_mlp.ort chunk_int8.ort; do
+  if [[ ! -f "models/x7-longcall/$chunk_file" ]]; then
+    continue
+  fi
+  for frame_ms in 20 40; do
+    for threads in 1 2; do
+      name="${chunk_file%.ort}_${frame_ms}ms_${threads}t"
+      output="$output_dir/$name.wav"
+      log="$output_dir/$name.log"
+      echo "running $name"
+      CHUNK_FILE="$chunk_file" VOXLOCK_THREADS="$threads" \
+        ./target/release/submarine-bench "$mix" "$enrollment" "$output" "$frame_ms" \
+        >"$log" 2>&1
+      grep -E '^(rtf|output_fnv1a64|peak_rss_mib|inference_runs)=' "$log" || true
+    done
+  done
+done
+
+echo "wrote matrix logs and outputs to $output_dir"

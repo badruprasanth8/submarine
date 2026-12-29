@@ -589,9 +589,24 @@ fn main() -> Result<()> {
         &chunk_file,
         inference_threads,
     )?;
-    let enrollment_audio = read_wav(Path::new(enrollment_path))?;
-    let enrollment = fit_enrollment_sample(&enrollment_audio)?;
-    let stream = IsolationStream::new(&mut model, &enrollment)?;
+    // Group mode: comma-separated enrollment files run one isolation stream
+    // per member; outputs are summed. See docs/enrollment-modes.md for why
+    // enrollment-tensor averaging is not viable.
+    // "passthrough" is the group-no-filter mode: raw mic through gain staging.
+    let enrollment_paths: Vec<&str> = if enrollment_path == "passthrough" {
+        Vec::new()
+    } else {
+        enrollment_path.split(',').collect()
+    };
+    let mut streams = Vec::new();
+    for path in &enrollment_paths {
+        let audio = read_wav(Path::new(path.trim()))?;
+        let sample = fit_enrollment_sample(&audio)?;
+        streams.push(IsolationStream::new(&mut model, &sample)?);
+    }
+    if streams.len() > 1 {
+        println!("group_enrollment members={}", streams.len());
+    }
 
     let input_rate = input_config.sample_rate.0;
     let output_rate = output_config.sample_rate.0;
@@ -607,7 +622,7 @@ fn main() -> Result<()> {
     let worker_input_dropped = input_dropped.clone();
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
-        let mut stream = stream;
+        let mut streams = streams;
         let frame = SAMPLE_RATE * frame_ms / 1000;
         let mut input_resampler =
             FixedOutputSincResampler::new(input_rate, SAMPLE_RATE as u32, frame)?;
@@ -680,7 +695,23 @@ fn main() -> Result<()> {
             while frame_input.len() >= frame {
                 let input_frame: Vec<f32> = frame_input.drain(..frame).collect();
                 input_quality.observe(&input_frame);
-                let rendered = stream.push(&mut model, &input_frame, 100)?;
+                let mut rendered: Option<Vec<f32>> = if streams.is_empty() {
+                    Some(input_frame.clone())
+                } else {
+                    None
+                };
+                for stream in &mut streams {
+                    let member = stream.push(&mut model, &input_frame, 100)?;
+                    match &mut rendered {
+                        None => rendered = Some(member),
+                        Some(acc) => {
+                            for (a, b) in acc.iter_mut().zip(member.iter()) {
+                                *a += b;
+                            }
+                        }
+                    }
+                }
+                let rendered = rendered.unwrap_or_default();
                 processed_samples += frame as u64;
                 rendered_output.clear();
                 output_resampler.process(&rendered, &mut rendered_output)?;
@@ -702,7 +733,7 @@ fn main() -> Result<()> {
             }
         }
         Ok((
-            stream,
+            streams.into_iter().next(),
             processed_samples,
             output_dropped,
             queue_observations,
@@ -794,7 +825,10 @@ fn main() -> Result<()> {
         final_correction_ppm,
         input_quality,
     ) = worker.join().map_err(|_| anyhow!("worker panicked"))??;
-    let summary = stream.stats().summary();
+    let summary = stream
+        .as_ref()
+        .map(|s| s.stats().summary())
+        .unwrap_or_default();
     println!(
         "processed_s={:.3}",
         processed_samples as f32 / SAMPLE_RATE as f32

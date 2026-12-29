@@ -2,7 +2,7 @@ use anyhow::{Context, Result, anyhow};
 use ndarray::{Array2, ArrayD, ArrayViewD};
 use ort::session::{Session, builder::GraphOptimizationLevel};
 use ort::value::TensorRef;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const SR: usize = 16_000;
@@ -319,6 +319,28 @@ impl Stream {
     }
 }
 
+fn normalized_path(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) {
+        if let Ok(canonical_parent) = parent.canonicalize() {
+            return canonical_parent.join(file_name);
+        }
+    }
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(path)
+    }
+}
+
+fn same_file_path(a: &Path, b: &Path) -> bool {
+    normalized_path(a) == normalized_path(b)
+}
+
 fn cpu_label() -> String {
     #[cfg(target_os = "linux")]
     if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
@@ -345,6 +367,16 @@ fn main() -> Result<()> {
         .map(String::as_str)
         .unwrap_or("benchmark_output.wav");
     let packet_ms: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(20);
+
+    for input_path in [mix_path, enroll_path] {
+        if same_file_path(Path::new(input_path), Path::new(out_path)) {
+            return Err(anyhow!(
+                "output path {} would overwrite input {}; choose a separate output file",
+                out_path,
+                input_path
+            ));
+        }
+    }
 
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
     let env = oe(ort::init_from(dylib))?

@@ -929,12 +929,31 @@ impl eframe::App for SubmarineApp {
                             // A running engine still carries the deleted
                             // voice's isolation stream: without a restart it
                             // keeps passing that voice after the UI reported
-                            // it removed. Restart so deletion takes effect.
-                            if self.engine.is_some() {
+                            // it removed. Restart so deletion takes effect —
+                            // but only when the voice is actually loaded:
+                            // passthrough mode runs no isolation streams at
+                            // all, and Individual mode only loads the primary
+                            // enrollment, so restarting there would interrupt
+                            // the call's virtual microphone for nothing.
+                            let in_use = match self.settings.mode {
+                                IsolationMode::GroupNoFilter => false,
+                                IsolationMode::Group => true,
+                                IsolationMode::Individual => path == enrollment_path(),
+                            };
+                            if in_use && self.engine.is_some() {
                                 self.stop_engine();
-                                self.start_engine();
-                                self.enrollment_status
-                                    .push_str(" — engine restarted to apply");
+                                let can_restart = self.settings.mode != IsolationMode::Individual
+                                    || enrollment_path().exists();
+                                if can_restart {
+                                    self.start_engine();
+                                    self.enrollment_status
+                                        .push_str(" — engine restarted to apply");
+                                } else {
+                                    // Deleting the only voice Individual mode
+                                    // can use leaves nothing to restart into.
+                                    self.enrollment_status
+                                        .push_str(" — engine stopped; enroll again to restart");
+                                }
                             }
                         }
                         Err(error) => {

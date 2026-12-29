@@ -1,0 +1,146 @@
+//! Engine subprocess lifecycle: spawn, monitor, restart, and shutdown of
+//! the submarine-live worker binary.
+
+use crate::enrollment::enrollment_argument;
+use crate::settings::Settings;
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+pub(crate) enum EngineEvent {
+    Line(String),
+}
+
+pub(crate) struct Engine {
+    pub(crate) child: Child,
+    pub(crate) events: Receiver<EngineEvent>,
+}
+
+pub(crate) fn exe_binary_name(base: &str) -> String {
+    if cfg!(windows) {
+        format!("{base}.exe")
+    } else {
+        base.to_string()
+    }
+}
+
+impl Engine {
+    pub(crate) fn start(settings: &Settings) -> anyhow::Result<Self> {
+        // Packaged installs place both binaries side by side; prefer the
+        // sibling over PATH so extraction anywhere just works.
+        let binary = std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| {
+                    exe.parent()
+                        .map(|dir| dir.join(exe_binary_name("submarine-live")))
+                })
+                .filter(|candidate| candidate.exists())
+                .map(|candidate| candidate.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "submarine-live".to_string())
+        });
+        // Linux always routes through the automatic user-session virtual
+        // microphone: cpal device names there are not PulseAudio sink names,
+        // so no explicit selection can be valid — including one carried over
+        // from a settings file written on another platform.
+        let output_argument = if cfg!(target_os = "linux") {
+            "virtual".to_string()
+        } else {
+            settings
+                .output_device
+                .clone()
+                .unwrap_or_else(|| "virtual".to_string())
+        };
+        // Linux input selection is the PulseAudio source name, routed by
+        // the engine through PULSE_SOURCE — cpal cannot enumerate real
+        // microphones there. Other platforms pass their cpal device name
+        // through SUBMARINE_INPUT_DEVICE below instead, and this positional
+        // route stays on the server default.
+        let input_route = if cfg!(target_os = "linux") {
+            settings
+                .input_device
+                .clone()
+                .unwrap_or_else(|| "default".to_string())
+        } else {
+            "default".to_string()
+        };
+        let mut command = Command::new(binary);
+        command
+            .arg(enrollment_argument(settings.mode))
+            // seconds=0: continuous mode, runs until stopped.
+            .arg("0")
+            .arg(input_route)
+            // Production output: user-session virtual microphone that
+            // meeting apps select as their input, or an explicit output
+            // device (virtual cable playback side on Windows/macOS).
+            .arg(output_argument)
+            .env("SUBMARINE_PROFILE", settings.profile.as_env())
+            .env(
+                "SUBMARINE_ENRICH",
+                if settings.enrichment { "on" } else { "off" },
+            )
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if !cfg!(target_os = "linux") {
+            if let Some(device) = &settings.input_device {
+                command.env("SUBMARINE_INPUT_DEVICE", device);
+            }
+        }
+        let mut child = command.spawn()?;
+        let (tx, rx) = mpsc::channel();
+        if let Some(stdout) = child.stdout.take() {
+            let tx = tx.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(EngineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(EngineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Ok(Engine { child, events: rx })
+    }
+
+    pub(crate) fn stop(&mut self) {
+        // SIGTERM first: the engine unloads its virtual microphone modules on
+        // the clean shutdown path. Fall back to SIGKILL only if it ignores us.
+        #[cfg(unix)]
+        {
+            unsafe {
+                libc::kill(self.child.id() as i32, libc::SIGTERM);
+            }
+            for _ in 0..20 {
+                if self.child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+
+    /// Some(exit_status) when the child has exited on its own.
+    pub(crate) fn exited(&mut self) -> Option<bool> {
+        self.child.try_wait().ok().flatten().map(|_| true)
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Never leave a microphone-capturing child behind when the window
+        // closes without an explicit stop.
+        self.stop();
+    }
+}

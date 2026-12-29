@@ -975,7 +975,7 @@ fn main() -> Result<()> {
     // Group mode: comma-separated enrollment files run one isolation stream
     // per member; outputs are summed. See docs/enrollment-modes.md for why
     // enrollment-tensor averaging is not viable.
-    // "passthrough" is the group-no-filter mode: raw mic through gain staging.
+    // "passthrough" is the group-no-filter mode: spectral noise suppression, no voice filtering.
     let passthrough = enrollment_path == "passthrough";
     let enrollment_paths: Vec<&str> = if passthrough {
         Vec::new()
@@ -1151,7 +1151,8 @@ fn main() -> Result<()> {
                 processed_samples += frame as u64;
                 // Enrichment runs at the model's native 16 kHz before the
                 // output resample because the chain coefficients assume that
-                // rate. Passthrough keeps raw mic audio untouched by design.
+                // rate. Passthrough runs at the microphone's native rate, so
+                // its 16 kHz-tuned coefficients cannot apply there.
                 if !streams.is_empty() {
                     enrich.process(&mut rendered);
                 }

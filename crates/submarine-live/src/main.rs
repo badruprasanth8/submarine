@@ -191,21 +191,39 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
     }
     let host = cpal::default_host();
-    let input_device = host
+    let pulse_input = host
         .input_devices()?
-        .find(|device| device.name().is_ok_and(|name| name == "pulse"))
-        .or_else(|| host.default_input_device())
-        .ok_or_else(|| anyhow!("no input device"))?;
+        .find(|device| device.name().is_ok_and(|name| name == "pulse"));
+    let input_device = match (pulse_input, input_source) {
+        (Some(device), _) => device,
+        (None, "default") => host
+            .default_input_device()
+            .ok_or_else(|| anyhow!("no input device"))?,
+        (None, name) => {
+            return Err(anyhow!(
+                "named input route '{name}' requires the PulseAudio/PipeWire 'pulse' input device"
+            ));
+        }
+    };
 
     if output_sink != "default" {
         unsafe { std::env::set_var("PULSE_SINK", output_sink) };
     }
     let output_host = cpal::default_host();
-    let output_device = output_host
+    let pulse_output = output_host
         .output_devices()?
-        .find(|device| device.name().is_ok_and(|name| name == "pulse"))
-        .or_else(|| output_host.default_output_device())
-        .ok_or_else(|| anyhow!("no output device"))?;
+        .find(|device| device.name().is_ok_and(|name| name == "pulse"));
+    let output_device = match (pulse_output, output_sink) {
+        (Some(device), _) => device,
+        (None, "default") => output_host
+            .default_output_device()
+            .ok_or_else(|| anyhow!("no output device"))?,
+        (None, name) => {
+            return Err(anyhow!(
+                "named output route '{name}' requires the PulseAudio/PipeWire 'pulse' output device"
+            ));
+        }
+    };
 
     let (input_config, input_format) = choose_config(&input_device, true, SAMPLE_RATE as u32)?;
     let (output_config, output_format) = choose_config(&output_device, false, 48_000)?;

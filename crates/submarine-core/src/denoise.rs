@@ -157,8 +157,13 @@ impl SpectralNoiseSuppressor {
             self.gains[bin] += GAIN_SMOOTHING * (target - self.gains[bin]);
             if !self.bypass_gains {
                 self.spectrum[bin] *= self.gains[bin];
-                // Mirror the gain onto the negative-frequency bins.
-                if bin > 0 && bin < self.bins - 1 {
+                // Mirror the gain onto the negative-frequency bins. The
+                // condition 2*bin < N covers every positive-frequency bin
+                // for odd transform sizes — bin < bins-1 would leave the
+                // top bin's mirror unattenuated at e.g. 22050 Hz — while
+                // still excluding DC and, for even sizes, the unmirrored
+                // Nyquist bin.
+                if bin > 0 && 2 * bin < self.fft_size {
                     self.spectrum[self.fft_size - bin] *= self.gains[bin];
                 }
             }
@@ -286,6 +291,22 @@ mod tests {
         assert!(
             on_peak > 0.05,
             "tone-on rms {on_peak:.4} — suppression must not eat sparse signal"
+        );
+    }
+
+    #[test]
+    fn odd_rate_noise_is_attenuated_symmetrically() {
+        // 22050 Hz produces an odd transform size (441): the mirror-bin
+        // coverage bug this guards leaked the highest frequencies.
+        let mut suppressor = SpectralNoiseSuppressor::new(22_050);
+        let noise = white_noise(31337, 22_050 * 5, 0.4);
+        let output = run(&mut suppressor, &noise);
+        let tail = &output[output.len().saturating_sub(22_050 * 2)..];
+        let in_tail = &noise[noise.len() - 22_050 * 2..];
+        let reduction = 20.0 * (rms(in_tail) / rms(tail).max(1e-9)).log10();
+        assert!(
+            reduction > 8.0,
+            "odd-rate noise reduction {reduction:.1} dB"
         );
     }
 

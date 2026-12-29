@@ -467,3 +467,45 @@ pub(crate) fn enrollment_argument(mode: IsolationMode) -> PathBuf {
         }
     }
 }
+
+/// Mirrors the engine's model-dir resolution (submarine_core::runtime::
+/// resolve_model_dir): MODEL_DIR wins, then the exe-adjacent release layout,
+/// then the development relative path. The engine executable sits next to
+/// this one in both target/ and release archives, so current_exe() here is
+/// the right anchor. Returns true when no enrollment model file exists at
+/// any candidate.
+pub(crate) fn model_files_missing() -> bool {
+    // Mirror the engine resolver exactly: a nonempty MODEL_DIR wins
+    // outright — the engine never falls back from it, so neither may the
+    // check, or a broken override would be masked by a fallback copy.
+    if let Ok(explicit) = std::env::var("MODEL_DIR") {
+        if !explicit.is_empty() {
+            return !PathBuf::from(explicit).join("enroll_fp16.onnx").exists();
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && dir.join("models/x7-longcall/enroll_fp16.onnx").exists()
+    {
+        return false;
+    }
+    !PathBuf::from("models/x7-longcall/enroll_fp16.onnx").exists()
+}
+
+// ---- enrollment recording ----
+
+/// Start microphone capture for enrollment or the test panel. On Linux the
+/// device picker values are PulseAudio source names, which cpal cannot
+/// resolve — it only enumerates "default"/"pulse" — so a named route must
+/// go through parec. Without a selection the cpal default input is correct
+/// everywhere and keeps the native-rate resampling path.
+pub(crate) fn start_capture(device_name: Option<&str>) -> anyhow::Result<Capture> {
+    if cfg!(target_os = "linux") {
+        if let Some(name) = device_name {
+            if name != "default" && !name.is_empty() {
+                return start_parec_recording(name).map(Capture::Parec);
+            }
+        }
+    }
+    start_enrollment_recording(device_name).map(Capture::Cpal)
+}

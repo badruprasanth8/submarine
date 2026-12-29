@@ -9,23 +9,27 @@ use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
 mod devices_ui;
 mod engine;
+mod engine_control;
 mod enrollment;
 mod settings;
 mod testpanel;
+mod testpanel_ui;
 mod tray;
 mod widgets;
+mod wizard;
 
 use devices_ui::{enumerate_output_devices, enumerate_selectable_inputs, virtual_mic_device_name};
 use engine::{Engine, EngineEvent};
 use enrollment::{
     Capture, enrollment_members, enrollment_path, enrollment_quality_failure,
-    friendly_input_warning, resample_to_16k, start_enrollment_recording, start_parec_recording,
-    write_wav16,
+    friendly_input_warning, model_files_missing, resample_to_16k, start_capture,
+    start_enrollment_recording, start_parec_recording, write_wav16,
 };
 use settings::{IsolationMode, Profile, Settings, private_config_dir};
 use testpanel::{Playback, TestCapture, TestPhase, start_playback};
@@ -34,62 +38,62 @@ use widgets::level_bar;
 use tray::{TrayCommand, TrayState, spawn_tray};
 
 struct SubmarineApp {
-    settings: Settings,
-    engine: Option<Engine>,
+    pub(crate) settings: Settings,
+    pub(crate) engine: Option<Engine>,
     /// Mode the running engine was started with — the settings dropdown can
     /// change afterwards, and deletion decisions must follow the engine.
-    engine_mode: Option<IsolationMode>,
-    engine_log: Vec<String>,
-    device_state: String,
-    input_warnings: String,
+    pub(crate) engine_mode: Option<IsolationMode>,
+    pub(crate) engine_log: Vec<String>,
+    pub(crate) device_state: String,
+    pub(crate) input_warnings: String,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
-    engine_input_dbfs: Option<f32>,
-    engine_output_dbfs: Option<f32>,
-    engine_output_meter_level: f32,
+    pub(crate) engine_input_dbfs: Option<f32>,
+    pub(crate) engine_output_dbfs: Option<f32>,
+    pub(crate) engine_output_meter_level: f32,
     /// Smoothed display value for the engine input meter.
-    engine_meter_level: f32,
-    devices: Vec<(String, String)>,
-    enrollment_status: String,
-    recorder: Option<Capture>,
-    meter_level: f32,
-    restart_attempts: u32,
-    next_restart_at: Option<std::time::Instant>,
-    user_stopped: bool,
+    pub(crate) engine_meter_level: f32,
+    pub(crate) devices: Vec<(String, String)>,
+    pub(crate) enrollment_status: String,
+    pub(crate) recorder: Option<Capture>,
+    pub(crate) meter_level: f32,
+    pub(crate) restart_attempts: u32,
+    pub(crate) next_restart_at: Option<std::time::Instant>,
+    pub(crate) user_stopped: bool,
     /// Last time the adaptive logic stepped the profile down on overload;
     /// drives the 5-minute cooldown that prevents restart thrash.
-    last_stepdown_at: Option<std::time::Instant>,
+    pub(crate) last_stepdown_at: Option<std::time::Instant>,
     /// Overload was reported while the cooldown was active. The engine
     /// warns only once per process, so the intent must be remembered and
     /// acted on when the cooldown expires — otherwise sustained overload
     /// at the lower profile never triggers the next stepdown.
-    stepdown_pending: bool,
+    pub(crate) stepdown_pending: bool,
     /// True when no model files exist at any resolution candidate — the
     /// engine cannot start, so the UI says so plainly instead of surfacing
     /// an opaque engine-exit error.
-    model_missing: bool,
+    pub(crate) model_missing: bool,
     /// Some(step) while the first-run onboarding wizard is active.
-    wizard_step: Option<u8>,
-    tray_commands: Receiver<TrayCommand>,
-    tray_state: Option<Arc<Mutex<TrayState>>>,
-    tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
-    window_visible: bool,
+    pub(crate) wizard_step: Option<u8>,
+    pub(crate) tray_commands: Receiver<TrayCommand>,
+    pub(crate) tray_state: Option<Arc<Mutex<TrayState>>>,
+    pub(crate) tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
+    pub(crate) window_visible: bool,
     /// Set by the tray Quit command so the close interceptor does not
     /// swallow the shutdown it itself requested.
-    quitting: bool,
+    pub(crate) quitting: bool,
     /// Last state pushed to the tray, so `update` only fires on change.
-    tray_synced: (bool, bool),
+    pub(crate) tray_synced: (bool, bool),
     /// When the diagnostics bundle was last copied — drives the transient
     /// "copied" confirmation next to the button.
-    diagnostics_copied_at: Option<std::time::Instant>,
-    test_phase: TestPhase,
-    test_capture: Option<TestCapture>,
+    pub(crate) diagnostics_copied_at: Option<std::time::Instant>,
+    pub(crate) test_phase: TestPhase,
+    pub(crate) test_capture: Option<TestCapture>,
     /// Captured pairs as (mono samples, source rate), raw mic and virtual
     /// mic recording the same moment.
-    test_raw: Option<(Vec<f32>, usize)>,
-    test_isolated: Option<(Vec<f32>, usize)>,
-    test_status: String,
-    playback: Option<Playback>,
+    pub(crate) test_raw: Option<(Vec<f32>, usize)>,
+    pub(crate) test_isolated: Option<(Vec<f32>, usize)>,
+    pub(crate) test_status: String,
+    pub(crate) playback: Option<Playback>,
 }
 
 impl SubmarineApp {
@@ -284,95 +288,6 @@ impl SubmarineApp {
         }
     }
 
-    /// Settings that shape the engine command line — input device, profile,
-    /// isolation mode — cannot hot-apply to a running engine: the capture
-    /// route, model plan and stream topology are fixed at spawn. Restarting
-    /// is nearly seamless for the meeting app because the virtual microphone
-    /// survives engine restarts by design, so apply the change immediately
-    /// rather than leaving the user wondering why nothing happened.
-    fn engine_setting_changed(&mut self) {
-        self.settings.save();
-        if self.engine.is_some() {
-            self.stop_engine();
-            self.start_engine();
-        }
-    }
-
-    fn start_engine(&mut self) {
-        // The user may have downloaded the models since launch precisely
-        // because the banner told them to — re-evaluate rather than trust
-        // the startup snapshot.
-        self.model_missing = model_files_missing();
-        self.user_stopped = false;
-        self.restart_attempts = 0;
-        self.settings.save();
-        self.start_engine_with_mode(self.settings.mode);
-    }
-
-    fn start_engine_with_mode(&mut self, mode: IsolationMode) {
-        let mut start_settings = self.settings.clone();
-        start_settings.mode = mode;
-        match Engine::start(&start_settings) {
-            Ok(engine) => {
-                self.engine = Some(engine);
-                self.engine_mode = Some(mode);
-                self.device_state = "starting".to_string();
-            }
-            Err(error) => {
-                self.engine_log.push(format!("start failed: {error}"));
-            }
-        }
-    }
-
-    fn schedule_restart(&mut self, reason: String) {
-        // Exponential backoff capped at 30 s and 6 attempts; afterwards the
-        // user must restart manually so a permanently missing device does not
-        // loop forever.
-        if self.restart_attempts >= 6 {
-            self.device_state = "failed — restart manually".to_string();
-            self.engine_log
-                .push("giving up after 6 restart attempts".to_string());
-            self.user_stopped = true;
-            return;
-        }
-        let backoff_secs = 2u64.pow(self.restart_attempts).min(30);
-        self.next_restart_at =
-            Some(std::time::Instant::now() + std::time::Duration::from_secs(backoff_secs));
-        self.engine_log
-            .push(format!("{reason}; restarting in {backoff_secs}s"));
-    }
-
-    /// Stops the engine process without touching the persisted
-    /// engine_enabled intent — used by quit, stepdown and enrollment
-    /// restarts, where the user never asked for silence.
-    fn kill_engine(&mut self) {
-        self.user_stopped = true;
-        self.next_restart_at = None;
-        // Abandoning the run abandons the overload warning with it;
-        // carrying the pending stepdown into a future engine would restart
-        // and downgrade it without any fresh evidence of overload.
-        self.stepdown_pending = false;
-        if let Some(mut engine) = self.engine.take() {
-            engine.stop();
-        }
-        self.engine_mode = None;
-        self.device_state = "stopped".to_string();
-        self.engine_input_dbfs = None;
-        self.engine_output_dbfs = None;
-        self.engine_output_meter_level = 0.0;
-        self.engine_meter_level = 0.0;
-    }
-
-    /// An explicit user stop: the only path that may persist the intent to
-    /// keep the microphone off across launches.
-    fn stop_engine(&mut self) {
-        if self.settings.engine_enabled {
-            self.settings.engine_enabled = false;
-            self.settings.save();
-        }
-        self.kill_engine();
-    }
-
     /// In group mode with an existing primary enrollment, recordings append
     /// to member slots; otherwise they (over)write the primary enrollment.
     /// Returns None when every group slot is occupied — no silent overwrites.
@@ -389,614 +304,9 @@ impl SubmarineApp {
         }
         None
     }
-
-    /// Tray menu clicks arrive on a channel because the ksni service runs
-    /// on its own thread; applying them here keeps all engine/window state
-    /// on the UI thread.
-    fn handle_tray_commands(&mut self, ctx: &egui::Context) {
-        while let Ok(command) = self.tray_commands.try_recv() {
-            match command {
-                TrayCommand::ToggleWindow => {
-                    self.window_visible = !self.window_visible;
-                    if self.window_visible {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    } else {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                    }
-                }
-                TrayCommand::ToggleEngine => {
-                    if self.engine.is_some() {
-                        self.stop_engine();
-                    } else {
-                        self.start_engine();
-                    }
-                }
-                TrayCommand::Quit => {
-                    // Quitting the app is not a request to silence the
-                    // microphone forever: with start-with-computer the next
-                    // login relaunches the app and must restore the engine.
-                    self.kill_engine();
-                    self.quitting = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-        }
-    }
-
-    /// Pushes engine/window state into the tray so menu labels and the
-    /// tooltip reflect reality; `handle.update` re-queries the menu only
-    /// when something actually changed.
-    fn sync_tray_state(&mut self) {
-        let running = self.engine.is_some();
-        let visible = self.window_visible;
-        if (running, visible) == self.tray_synced {
-            return;
-        }
-        self.tray_synced = (running, visible);
-        if let Some(state) = &self.tray_state {
-            if let Ok(mut guard) = state.lock() {
-                guard.engine_running = running;
-                guard.window_visible = visible;
-            }
-        }
-        if let Some(handle) = &self.tray_handle {
-            handle.update(|_| {});
-        }
-    }
-
-    fn pump_engine_events(&mut self) {
-        // Scheduled restart after an unexpected exit (device loss recovery).
-        if self.engine.is_none()
-            && !self.user_stopped
-            && let Some(instant) = self.next_restart_at
-            && std::time::Instant::now() >= instant
-        {
-            self.next_restart_at = None;
-            self.restart_attempts += 1;
-            // Resume the mode the lost engine was running, not whatever the
-            // dropdown shows now.
-            let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
-            let mut start_settings = self.settings.clone();
-            start_settings.mode = resume_mode;
-            match Engine::start(&start_settings) {
-                Ok(engine) => {
-                    self.engine = Some(engine);
-                    self.device_state = "restarting".to_string();
-                    self.engine_log.push(format!(
-                        "engine restarted automatically (attempt {})",
-                        self.restart_attempts
-                    ));
-                }
-                Err(error) => {
-                    self.schedule_restart(format!("restart failed: {error}"));
-                }
-            }
-        }
-        // Detect unexpected child exit.
-        let exited = self
-            .engine
-            .as_mut()
-            .map(|engine| engine.exited().unwrap_or(false))
-            .unwrap_or(false);
-        if exited {
-            self.engine = None;
-            if !self.user_stopped {
-                self.device_state = "reconnecting".to_string();
-                self.schedule_restart("engine exited unexpectedly".to_string());
-            } else {
-                self.device_state = "stopped".to_string();
-            }
-        }
-        let Some(engine) = &self.engine else { return };
-        let mut overload_seen = false;
-        while let Ok(event) = engine.events.try_recv() {
-            match event {
-                EngineEvent::Line(line) => {
-                    if line.contains("processing load is at") {
-                        overload_seen = true;
-                    }
-                    if let Some(state) = line.strip_prefix("device_state=") {
-                        self.device_state = state.to_string();
-                        // Persist the intent only once the engine proves it
-                        // can run: a spawn that exits immediately (missing
-                        // enrollment, missing model) must not be retried
-                        // forever on every future launch.
-                        if state == "active" && !self.settings.engine_enabled {
-                            self.settings.engine_enabled = true;
-                            self.settings.save();
-                        }
-                    }
-                    if let Some(warnings) = line.strip_prefix("input_warnings=") {
-                        self.input_warnings = warnings.to_string();
-                    }
-                    if let Some(rest) = line.strip_prefix("input_rms_dbfs=")
-                        && let Some(number) = rest.split_whitespace().next()
-                    {
-                        self.engine_input_dbfs = number.parse::<f32>().ok();
-                    }
-                    if let Some(rest) = line.strip_prefix("output_rms_dbfs=")
-                        && let Some(number) = rest.split_whitespace().next()
-                    {
-                        self.engine_output_dbfs = number.parse::<f32>().ok();
-                    }
-                    self.engine_log.push(line);
-                    if self.engine_log.len() > 200 {
-                        self.engine_log.remove(0);
-                    }
-                }
-            }
-        }
-        if overload_seen {
-            self.stepdown_pending = true;
-        }
-        if self.stepdown_pending && self.settings.profile != Profile::Low && self.engine.is_some() {
-            // Automatic stepdown: sustained overload means the machine cannot
-            // sustain the current profile, so drop one level and restart the
-            // engine. A 5-minute cooldown prevents restart thrash if the machine is
-            // borderline at the lower profile too; warnings arriving during the
-            // cooldown stay pending and are acted on when it expires.
-            let cooling = self
-                .last_stepdown_at
-                .map(|instant| instant.elapsed() < std::time::Duration::from_secs(300))
-                .unwrap_or(false);
-            if !cooling {
-                self.stepdown_pending = false;
-                self.last_stepdown_at = Some(std::time::Instant::now());
-                let next = match self.settings.profile {
-                    Profile::Strong => Profile::Balanced,
-                    _ => Profile::Low,
-                };
-                self.settings.profile = next;
-                self.settings.save();
-                self.engine_log.push(format!(
-                    "processing overload: stepping profile down to {next:?}"
-                ));
-                self.device_state = "overloaded — switching profile".to_string();
-                // Resume the mode the engine is actually running, not the
-                // dropdown value: the user may have edited settings mid-call
-                // without restarting, and a stepdown must not silently apply
-                // those pending changes.
-                let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
-                self.kill_engine();
-                self.start_engine_with_mode(resume_mode);
-                // kill_engine marks the run as user-stopped; undo that so
-                // the replacement engine still auto-recovers on device loss,
-                // exactly like the enrollment-deletion restart path.
-                if self.engine.is_some() {
-                    self.user_stopped = false;
-                    self.restart_attempts = 0;
-                }
-            }
-        }
-    }
 }
 
-/// Mirrors the engine's model-dir resolution (submarine_core::runtime::
-/// resolve_model_dir): MODEL_DIR wins, then the exe-adjacent release layout,
-/// then the development relative path. The engine executable sits next to
-/// this one in both target/ and release archives, so current_exe() here is
-/// the right anchor. Returns true when no enrollment model file exists at
-/// any candidate.
-fn model_files_missing() -> bool {
-    // Mirror the engine resolver exactly: a nonempty MODEL_DIR wins
-    // outright — the engine never falls back from it, so neither may the
-    // check, or a broken override would be masked by a fallback copy.
-    if let Ok(explicit) = std::env::var("MODEL_DIR") {
-        if !explicit.is_empty() {
-            return !PathBuf::from(explicit).join("enroll_fp16.onnx").exists();
-        }
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-        && dir.join("models/x7-longcall/enroll_fp16.onnx").exists()
-    {
-        return false;
-    }
-    !PathBuf::from("models/x7-longcall/enroll_fp16.onnx").exists()
-}
-
-// ---- enrollment recording ----
-
-use std::sync::{Arc, Mutex};
-
-use cpal::traits::HostTrait;
-
-/// Start microphone capture for enrollment or the test panel. On Linux the
-/// device picker values are PulseAudio source names, which cpal cannot
-/// resolve — it only enumerates "default"/"pulse" — so a named route must
-/// go through parec. Without a selection the cpal default input is correct
-/// everywhere and keeps the native-rate resampling path.
-fn start_capture(device_name: Option<&str>) -> anyhow::Result<Capture> {
-    if cfg!(target_os = "linux") {
-        if let Some(name) = device_name {
-            if name != "default" && !name.is_empty() {
-                return start_parec_recording(name).map(Capture::Parec);
-            }
-        }
-    }
-    start_enrollment_recording(device_name).map(Capture::Cpal)
-}
-
-impl SubmarineApp {
-    /// Hear-the-difference test: record the raw microphone and the virtual
-    /// microphone at the same moment, then play them back A/B. This is the
-    /// honest proof of the product — the contrast is the pipeline itself,
-    /// not a demo recording.
-    fn render_test_panel(&mut self, ui: &mut egui::Ui) {
-        // Phase transitions driven by time or engine state, evaluated every
-        // repaint while the test is active.
-        match self.test_phase {
-            TestPhase::WaitingEngine(since) => {
-                if self.device_state == "active" {
-                    self.begin_test_capture();
-                } else if since.elapsed() > std::time::Duration::from_secs(15) {
-                    self.test_phase = TestPhase::Idle;
-                    self.test_status =
-                        "engine did not become active — check the engine log".to_string();
-                }
-            }
-            TestPhase::Recording => {
-                let elapsed = self
-                    .test_capture
-                    .as_ref()
-                    .map(|capture| capture.started.elapsed().as_secs())
-                    .unwrap_or(0);
-                if elapsed >= 8 {
-                    self.finish_test_capture();
-                }
-            }
-            TestPhase::PlayingOriginal | TestPhase::PlayingIsolated => {
-                let finished = self
-                    .playback
-                    .as_ref()
-                    .map(|playback| playback.done.load(std::sync::atomic::Ordering::Relaxed))
-                    .unwrap_or(true);
-                if finished {
-                    self.playback = None;
-                    self.test_phase = TestPhase::Ready;
-                }
-            }
-            _ => {}
-        }
-        if self.test_phase != TestPhase::Idle {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(200));
-        }
-
-        match self.test_phase {
-            TestPhase::Idle => {
-                ui.label(
-                    "Record a few seconds of yourself speaking — ideally with                      office noise or other voices around — then hear the raw                      microphone against what meetings actually receive.",
-                );
-                ui.add_space(4.0);
-                if ui.button("Start test").clicked() {
-                    self.test_status.clear();
-                    if self.device_state != "active" {
-                        // The test needs the virtual microphone carrying
-                        // processed audio; start the engine rather than
-                        // failing with instructions.
-                        self.start_engine();
-                        self.test_phase = TestPhase::WaitingEngine(std::time::Instant::now());
-                    } else {
-                        self.begin_test_capture();
-                    }
-                }
-            }
-            TestPhase::WaitingEngine(_) => {
-                ui.label("starting the engine…");
-            }
-            TestPhase::Recording => {
-                let elapsed = self
-                    .test_capture
-                    .as_ref()
-                    .map(|capture| capture.started.elapsed().as_secs())
-                    .unwrap_or(0);
-                ui.label(format!(
-                    "recording {} of 8 s — speak naturally, and let the noise happen",
-                    elapsed + 1
-                ));
-                if ui.button("Stop now").clicked() {
-                    self.finish_test_capture();
-                }
-            }
-            TestPhase::Ready | TestPhase::PlayingOriginal | TestPhase::PlayingIsolated => {
-                ui.label("Listen to the difference:");
-                ui.horizontal(|ui| {
-                    let original_label = if self.test_phase == TestPhase::PlayingOriginal {
-                        "⏸ original mic"
-                    } else {
-                        "▶ original mic"
-                    };
-                    let isolated_label = if self.test_phase == TestPhase::PlayingIsolated {
-                        "⏸ what meetings hear"
-                    } else {
-                        "▶ what meetings hear"
-                    };
-                    if ui.button(original_label).clicked() {
-                        self.play_test_side(true);
-                    }
-                    if ui.button(isolated_label).clicked() {
-                        self.play_test_side(false);
-                    }
-                    if ui.button("record again").clicked() {
-                        self.playback = None;
-                        self.begin_test_capture();
-                    }
-                });
-            }
-        }
-        if !self.test_status.is_empty() {
-            ui.label(&self.test_status);
-        }
-    }
-
-    fn begin_test_capture(&mut self) {
-        self.playback = None;
-        let isolated: anyhow::Result<Capture> = match virtual_mic_device_name() {
-            Some(name) => start_enrollment_recording(Some(&name)).map(Capture::Cpal),
-            // cpal cannot enumerate individual PulseAudio sources, so on
-            // Linux the virtual microphone is reached through parec by
-            // its well-known source name instead.
-            None if cfg!(target_os = "linux") => {
-                start_parec_recording("clearvoice_microphone").map(Capture::Parec)
-            }
-            None => {
-                self.test_phase = TestPhase::Idle;
-                self.test_status =
-                    "virtual microphone not found — is the engine running?".to_string();
-                return;
-            }
-        };
-        let raw = start_capture(self.settings.input_device.as_deref());
-        match (raw, isolated) {
-            (Ok(raw), Ok(isolated)) => {
-                self.test_capture = Some(TestCapture {
-                    raw,
-                    isolated,
-                    started: std::time::Instant::now(),
-                });
-                self.test_phase = TestPhase::Recording;
-                self.test_status.clear();
-            }
-            (raw_result, isolated_result) => {
-                let error = raw_result
-                    .err()
-                    .or_else(|| isolated_result.err())
-                    .map(|error| error.to_string())
-                    .unwrap_or_else(|| "unknown capture error".to_string());
-                self.test_phase = TestPhase::Idle;
-                self.test_status = format!("capture failed: {error}");
-            }
-        }
-    }
-
-    fn finish_test_capture(&mut self) {
-        let Some(capture) = self.test_capture.take() else {
-            self.test_phase = TestPhase::Idle;
-            return;
-        };
-        let raw_samples = capture.raw.take_samples();
-        let isolated_samples = capture.isolated.take_samples();
-        let raw_rate = capture.raw.source_rate();
-        let isolated_rate = capture.isolated.source_rate();
-        // Dropping the capture stops both streams/subprocesses before the
-        // copies below are used for playback.
-        drop(capture);
-        // The virtual microphone carries pipeline latency and prefill, so
-        // its first fraction of a second is silence or partial frames —
-        // trimming nothing would put a dead half-second at the start of
-        // every isolated playback. The raw side needs no trim: it is the
-        // microphone directly.
-        if isolated_samples.len() < isolated_rate {
-            self.test_phase = TestPhase::Idle;
-            self.test_status =
-                "no isolated audio captured — the engine may not be processing".to_string();
-            return;
-        }
-        let trim = isolated_rate / 3; // ~330 ms of pipeline prefill
-        let isolated_trimmed = isolated_samples[trim.min(isolated_samples.len())..].to_vec();
-        self.test_raw = Some((raw_samples, raw_rate));
-        self.test_isolated = Some((isolated_trimmed, isolated_rate));
-        self.test_phase = TestPhase::Ready;
-        self.test_status.clear();
-    }
-
-    fn play_test_side(&mut self, original: bool) {
-        self.playback = None;
-        let pair = if original {
-            self.test_raw.clone()
-        } else {
-            self.test_isolated.clone()
-        };
-        let Some((samples, rate)) = pair else {
-            self.test_status = "nothing recorded yet".to_string();
-            return;
-        };
-        match start_playback(&samples, rate) {
-            Ok(playback) => {
-                self.playback = Some(playback);
-                self.test_phase = if original {
-                    TestPhase::PlayingOriginal
-                } else {
-                    TestPhase::PlayingIsolated
-                };
-                self.test_status.clear();
-            }
-            Err(error) => {
-                self.test_status = format!("playback failed: {error}");
-            }
-        }
-    }
-
-    /// First-run onboarding: welcome → input device → voice enrollment → done.
-    /// Deliberately linear and minimal, like the face-enrollment flow on
-    /// phones: one decision per screen.
-    fn render_wizard(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| self.render_wizard_body(ui));
-    }
-
-    fn render_wizard_body(&mut self, ui: &mut egui::Ui) {
-        let step = self.wizard_step.unwrap_or(0);
-        ui.add_space(30.0);
-        ui.heading(match step {
-            0 => "Welcome to Submarine",
-            1 => "Choose your microphone",
-            2 => "Enroll your voice",
-            3 => "Hear the difference",
-            _ => "You're all set",
-        });
-        ui.add_space(12.0);
-        match step {
-            0 => {
-                ui.label(
-                    "Submarine isolates your voice from office noise and other \
-                     people's voices in real time, and gives meeting apps a clean \
-                     virtual microphone.",
-                );
-                ui.add_space(8.0);
-                ui.label("Setup takes about a minute.");
-                ui.add_space(16.0);
-                if ui.button("Get started").clicked() {
-                    self.wizard_step = Some(1);
-                }
-                if ui.button("Skip setup").clicked() {
-                    self.wizard_step = None;
-                }
-            }
-            1 => {
-                ui.label("Pick the microphone you use for calls:");
-                ui.add_space(6.0);
-                let mut selection = self.settings.input_device.clone();
-                for (label, value) in self.devices.clone() {
-                    let selected = selection.as_deref() == Some(value.as_str());
-                    if ui.selectable_label(selected, &label).clicked() {
-                        selection = Some(value);
-                    }
-                }
-                if ui
-                    .selectable_label(selection.is_none(), "system default")
-                    .clicked()
-                {
-                    selection = None;
-                }
-                if selection != self.settings.input_device {
-                    self.settings.input_device = selection;
-                    self.settings.save();
-                }
-                ui.add_space(16.0);
-                if ui.button("Continue").clicked() {
-                    self.wizard_step = Some(2);
-                }
-            }
-            2 => {
-                ui.label(
-                    "Record about 5 seconds of your natural speaking voice. \
-                     Submarine learns what you sound like — like face unlock, \
-                     but for your voice. The recording never leaves this device.",
-                );
-                ui.add_space(6.0);
-                // Measured in docs/office-babble.md: noise baked into the
-                // enrollment costs ~4 dB of suppression on the interferers
-                // the model otherwise handles, and spectral cleanup of the
-                // recording makes it worse, so the quiet moment matters.
-                ui.label(
-                    egui::RichText::new(
-                        "Best results in a quiet moment — noise in the recording \
-                         weakens the isolation learned from it.",
-                    )
-                    .color(egui::Color32::from_rgb(230, 180, 60)),
-                );
-                ui.add_space(10.0);
-                let recording = self.recorder.is_some();
-                let label = if recording {
-                    "Stop and save"
-                } else {
-                    "Start recording"
-                };
-                if ui.button(label).clicked() {
-                    if recording {
-                        if let Some(recorder) = self.recorder.take() {
-                            let recorded = recorder.take_samples();
-                            let source_rate = recorder.source_rate();
-                            let (clipped, total) = recorder.clip_counters();
-                            drop(recorder);
-                            let seconds = recorded.len() as f32 / source_rate as f32;
-                            let clip_ratio = if total > 0 {
-                                clipped as f32 / total as f32
-                            } else {
-                                0.0
-                            };
-                            self.enrollment_status = if let Some(reason) =
-                                enrollment_quality_failure(&recorded, source_rate, clip_ratio)
-                            {
-                                reason
-                            } else {
-                                let samples = resample_to_16k(&recorded, source_rate);
-                                match write_wav16(&enrollment_path(), &samples) {
-                                    Ok(()) => {
-                                        self.wizard_step = Some(3);
-                                        format!("enrolled ({seconds:.1}s)")
-                                    }
-                                    Err(error) => format!("save failed: {error}"),
-                                }
-                            };
-                        }
-                    } else {
-                        match start_capture(self.settings.input_device.as_deref()) {
-                            Ok(recorder) => {
-                                self.recorder = Some(recorder);
-                                self.enrollment_status = "recording… speak naturally".to_string();
-                            }
-                            Err(error) => {
-                                self.enrollment_status = format!("record failed: {error}");
-                            }
-                        }
-                    }
-                }
-                self.render_meter(ui);
-                ui.label(&self.enrollment_status);
-                ui.add_space(8.0);
-                if ui.button("Skip for now").clicked() {
-                    // Dropping the recorder stops the microphone stream —
-                    // skipping must not leave audio buffering in the background.
-                    self.recorder = None;
-                    self.wizard_step = None;
-                }
-            }
-            3 => {
-                ui.label(
-                    "Optional but recommended: hear what the isolation \
-                     actually does with your own voice and room.",
-                );
-                ui.add_space(8.0);
-                self.render_test_panel(ui);
-                ui.add_space(12.0);
-                if ui.button("Continue").clicked() {
-                    self.playback = None;
-                    self.test_capture = None;
-                    self.test_phase = TestPhase::Idle;
-                    self.wizard_step = Some(4);
-                }
-            }
-            _ => {
-                ui.label(
-                    "Voice enrolled. Start the engine and select \
-                     'Submarine Microphone' as your mic in Zoom or Teams.",
-                );
-                ui.add_space(16.0);
-                if ui.button("Finish and start engine").clicked() {
-                    self.wizard_step = None;
-                    self.start_engine();
-                }
-                if ui.button("Finish").clicked() {
-                    self.wizard_step = None;
-                }
-            }
-        }
-    }
-}
+impl SubmarineApp {}
 
 impl eframe::App for SubmarineApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

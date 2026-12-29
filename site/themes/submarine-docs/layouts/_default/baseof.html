@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }} · {{ .Site.Title }}{{ end }}</title>
+  <meta name="description" content="{{ .Site.Params.description }}">
+  <link rel="stylesheet" href="{{ "css/main.css" | relURL }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ "/" | relURL }}">Submarine</a>
+    <nav>
+      {{ range .Site.Menus.main }}<a href="{{ .URL }}">{{ .Name }}</a>{{ end }}
+    </nav>
+  </header>
+  <div class="shell">
+    {{ if not .IsHome }}
+    <aside class="sidebar">
+      <div class="sidebar-title">Documentation</div>
+      {{ $current := .RelPermalink }}
+      {{ range where .Site.RegularPages "Section" "docs" }}
+        <a href="{{ .RelPermalink }}" class="{{ if eq $current .RelPermalink }}active{{ end }}">{{ .Title }}</a>
+      {{ end }}
+    </aside>
+    {{ end }}
+    <main class="content">
+      {{ block "main" . }}{{ end }}
+    </main>
+  </div>
+  <footer class="footer">
+    <span>Open source under MIT · voice never leaves your machine</span>
+  </footer>
+</body>
+</html>

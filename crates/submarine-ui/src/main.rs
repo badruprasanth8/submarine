@@ -113,6 +113,11 @@ impl Engine {
             std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| "submarine-live".to_string());
         let mut command = Command::new(binary);
         command
+            .arg(enrollment_path())
+            // seconds=0: continuous mode, runs until stopped.
+            .arg("0")
+            .arg("default")
+            .arg("default")
             .env("SUBMARINE_PROFILE", settings.profile.as_env())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -151,6 +156,14 @@ impl Engine {
     }
 }
 
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // Never leave a microphone-capturing child behind when the window
+        // closes without an explicit stop.
+        self.stop();
+    }
+}
+
 struct SubmarineApp {
     settings: Settings,
     engine: Option<Engine>,
@@ -159,6 +172,7 @@ struct SubmarineApp {
     input_warnings: String,
     devices: Vec<String>,
     enrollment_status: String,
+    recorder: Option<EnrollmentRecorder>,
 }
 
 impl SubmarineApp {
@@ -170,7 +184,12 @@ impl SubmarineApp {
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
             devices: enumerate_input_devices(),
-            enrollment_status: "not enrolled".to_string(),
+            enrollment_status: if enrollment_path().exists() {
+                "enrolled".to_string()
+            } else {
+                "not enrolled".to_string()
+            },
+            recorder: None,
         }
     }
 
@@ -216,6 +235,76 @@ impl SubmarineApp {
             }
         }
     }
+}
+
+// ---- enrollment recording ----
+
+use std::sync::{Arc, Mutex};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+
+/// Records enrollment audio at 16 kHz mono — the exact format the engine's
+/// enrollment path requires. Runs in the background; `stop` writes the wav.
+struct EnrollmentRecorder {
+    stream: cpal::Stream,
+    samples: Arc<Mutex<Vec<f32>>>,
+}
+
+fn enrollment_path() -> PathBuf {
+    let mut dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    dir.push(".config/submarine");
+    let _ = std::fs::create_dir_all(&dir);
+    dir.push("enrollment.wav");
+    dir
+}
+
+fn write_wav16(path: &std::path::Path, samples: &[f32]) -> anyhow::Result<()> {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16_000,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(path, spec)?;
+    for sample in samples {
+        writer.write_sample(*sample)?;
+    }
+    writer.finalize()?;
+    Ok(())
+}
+
+fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<EnrollmentRecorder> {
+    let host = cpal::default_host();
+    let device = match device_name {
+        Some(name) => host
+            .input_devices()?
+            .find(|device| device.name().map(|n| n == name).unwrap_or(false))
+            .ok_or_else(|| anyhow::anyhow!("input device {name} not found"))?,
+        None => host
+            .default_input_device()
+            .ok_or_else(|| anyhow::anyhow!("no default input device"))?,
+    };
+    let config = cpal::StreamConfig {
+        channels: 1,
+        sample_rate: cpal::SampleRate(16_000),
+        buffer_size: cpal::BufferSize::Default,
+    };
+    let samples = Arc::new(Mutex::new(Vec::new()));
+    let writer = samples.clone();
+    let stream = device.build_input_stream(
+        &config,
+        move |data: &[f32], _| {
+            if let Ok(mut guard) = writer.lock() {
+                guard.extend_from_slice(data);
+            }
+        },
+        move |error| eprintln!("enrollment stream error: {error}"),
+        None,
+    )?;
+    stream.play()?;
+    Ok(EnrollmentRecorder { stream, samples })
 }
 
 fn enumerate_input_devices() -> Vec<String> {
@@ -330,9 +419,42 @@ impl eframe::App for SubmarineApp {
             ui.separator();
             ui.label("Voice enrollment");
             ui.horizontal(|ui| {
-                if ui.button("Record enrollment").clicked() {
-                    self.enrollment_status =
-                        "enrollment recording not yet implemented (#6)".to_string();
+                let recording = self.recorder.is_some();
+                let label = if recording {
+                    "Stop and save"
+                } else {
+                    "Record enrollment"
+                };
+                if ui.button(label).clicked() {
+                    if recording {
+                        if let Some(recorder) = self.recorder.take() {
+                            drop(recorder.stream);
+                            let samples = recorder
+                                .samples
+                                .lock()
+                                .map(|s| s.clone())
+                                .unwrap_or_default();
+                            let seconds = samples.len() as f32 / 16_000.0;
+                            self.enrollment_status = if seconds < 3.0 {
+                                format!("too short ({seconds:.1}s) — need at least 3 s of speech")
+                            } else {
+                                match write_wav16(&enrollment_path(), &samples) {
+                                    Ok(()) => format!("enrolled ({seconds:.1}s)"),
+                                    Err(error) => format!("save failed: {error}"),
+                                }
+                            };
+                        }
+                    } else {
+                        match start_enrollment_recording(self.settings.input_device.as_deref()) {
+                            Ok(recorder) => {
+                                self.recorder = Some(recorder);
+                                self.enrollment_status = "recording… speak naturally".to_string();
+                            }
+                            Err(error) => {
+                                self.enrollment_status = format!("record failed: {error}");
+                            }
+                        }
+                    }
                 }
                 ui.label(&self.enrollment_status);
             });

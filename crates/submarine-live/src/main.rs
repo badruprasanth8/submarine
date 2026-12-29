@@ -504,18 +504,27 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
     }
     let host = cpal::default_host();
-    let pulse_input = host
-        .input_devices()?
-        .find(|device| device.name().is_ok_and(|name| name == "pulse"));
-    let input_device = match (pulse_input, input_source) {
-        (Some(device), _) => device,
-        (None, "default") => host
-            .default_input_device()
-            .ok_or_else(|| anyhow!("no input device"))?,
-        (None, name) => {
-            return Err(anyhow!(
-                "named input route '{name}' requires the PulseAudio/PipeWire 'pulse' input device"
-            ));
+    let requested_input = std::env::var("SUBMARINE_INPUT_DEVICE")
+        .ok()
+        .filter(|name| !name.is_empty());
+    let input_device = if let Some(name) = requested_input {
+        host.input_devices()?
+            .find(|device| device.name().is_ok_and(|n| n == name))
+            .ok_or_else(|| anyhow!("input device '{name}' not found"))?
+    } else {
+        let pulse_input = host
+            .input_devices()?
+            .find(|device| device.name().is_ok_and(|name| name == "pulse"));
+        match (pulse_input, input_source) {
+            (Some(device), _) => device,
+            (None, "default") => host
+                .default_input_device()
+                .ok_or_else(|| anyhow!("no input device"))?,
+            (None, name) => {
+                return Err(anyhow!(
+                    "named input route '{name}' requires the PulseAudio/PipeWire 'pulse' input device"
+                ));
+            }
         }
     };
 
@@ -779,6 +788,12 @@ fn main() -> Result<()> {
     input_stream.play()?;
     output_stream.play()?;
     println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
+    if seconds == 0 {
+        // Continuous production mode: run until the process is terminated.
+        loop {
+            thread::sleep(Duration::from_secs(3600));
+        }
+    }
     thread::sleep(Duration::from_secs(seconds));
     stop.store(true, Ordering::Release);
     drop(input_stream);

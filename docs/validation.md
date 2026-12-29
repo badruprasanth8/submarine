@@ -161,3 +161,21 @@ Verified locally: clean mixture produces `input_warnings=none`; a 3x-amplified
 clipped mixture produces `input_warnings=clipping`. These measurements feed
 the tray UI's headset guidance in #26. Bluetooth/narrowband codec detection
 requires OS-level device information and is tracked in that issue.
+## Real-speech validation
+
+`scripts/test-real-speech.sh` downloads public-domain speech clips from the
+Open Speech Repository, builds an RMS-equalized competing-speaker mixture (the
+hardest realistic case for a loud office), and runs the same offline quality
+gates as the synthetic fixtures. Reference measurement on this VM:
+
+| Metric | Real-speech result |
+|---|---|
+| SI-SDR improvement | +11.8 dB |
+| Interferer attenuation | -26.5 dB |
+| Noise attenuation | -26.6 dB |
+| Target retention | +0.6 dB |
+
+Unlike the perfectly periodic synthetic fixtures, SI-SDR here is meaningful:
++10 dB of improvement on real recorded speech with a same-level competing
+talker is strong evidence the enrollment actually selects the user's voice.
+

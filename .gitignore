@@ -11,3 +11,4 @@ __pycache__/
 /validation-audio
 /validation-artifacts
 /scripts/webrtc-test/node_modules
+validation-real-speech/

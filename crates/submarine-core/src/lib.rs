@@ -1,4 +1,5 @@
 pub mod acceleration;
+pub mod gain;
 pub mod hardware;
 pub mod resample;
 pub mod voxlock;
@@ -16,6 +17,7 @@ pub use acceleration::{
     PerformanceProfile, RuntimePlan, RuntimeTier, recommend_runtime_plan,
     resolve_available_chunk_file, resolve_profile_plan,
 };
+pub use gain::OutputGain;
 pub use hardware::{HardwareInfo, detect_hardware};
 pub use resample::{FixedInputSincResampler, FixedOutputSincResampler, StreamingLinearResampler};
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};

@@ -264,11 +264,23 @@ struct SubmarineApp {
 
 impl SubmarineApp {
     fn new(
-        _cc: &eframe::CreationContext<'_>,
+        cc: &eframe::CreationContext<'_>,
         tray_commands: Receiver<TrayCommand>,
         tray_state: Option<Arc<Mutex<TrayState>>>,
         tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
     ) -> Self {
+        // Readable-at-a-glance defaults: the engine's audience is on a call,
+        // not reading a terminal. egui's 12-14px defaults are too small for
+        // a desktop utility at typical viewing distances.
+        let mut style = (*cc.egui_ctx.style()).clone();
+        for text_style in style.text_styles.values_mut() {
+            text_style.size *= 1.35;
+        }
+        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.indent = 20.0;
+        cc.egui_ctx.set_style(style);
+
         Self {
             settings: Settings::load(),
             engine: None,

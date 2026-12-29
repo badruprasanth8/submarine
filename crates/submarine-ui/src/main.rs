@@ -14,6 +14,10 @@ use std::thread;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
+mod tray;
+
+use tray::{TrayCommand, TrayState, spawn_tray};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 enum Profile {
     Low,
@@ -211,10 +215,21 @@ struct SubmarineApp {
     user_stopped: bool,
     /// Some(step) while the first-run onboarding wizard is active.
     wizard_step: Option<u8>,
+    tray_commands: Receiver<TrayCommand>,
+    tray_state: Option<Arc<Mutex<TrayState>>>,
+    tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
+    window_visible: bool,
+    /// Last state pushed to the tray, so `update` only fires on change.
+    tray_synced: (bool, bool),
 }
 
 impl SubmarineApp {
-    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(
+        _cc: &eframe::CreationContext<'_>,
+        tray_commands: Receiver<TrayCommand>,
+        tray_state: Option<Arc<Mutex<TrayState>>>,
+        tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
+    ) -> Self {
         Self {
             settings: Settings::load(),
             engine: None,
@@ -238,6 +253,11 @@ impl SubmarineApp {
             } else {
                 Some(0)
             },
+            tray_commands,
+            tray_state,
+            tray_handle,
+            window_visible: true,
+            tray_synced: (false, true),
         }
     }
 
@@ -298,6 +318,55 @@ impl SubmarineApp {
             }
         }
         None
+    }
+
+    /// Tray menu clicks arrive on a channel because the ksni service runs
+    /// on its own thread; applying them here keeps all engine/window state
+    /// on the UI thread.
+    fn handle_tray_commands(&mut self, ctx: &egui::Context) {
+        while let Ok(command) = self.tray_commands.try_recv() {
+            match command {
+                TrayCommand::ToggleWindow => {
+                    self.window_visible = !self.window_visible;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
+                    if self.window_visible {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                }
+                TrayCommand::ToggleEngine => {
+                    if self.engine.is_some() {
+                        self.stop_engine();
+                    } else {
+                        self.start_engine();
+                    }
+                }
+                TrayCommand::Quit => {
+                    self.stop_engine();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    /// Pushes engine/window state into the tray so menu labels and the
+    /// tooltip reflect reality; `handle.update` re-queries the menu only
+    /// when something actually changed.
+    fn sync_tray_state(&mut self) {
+        let running = self.engine.is_some();
+        let visible = self.window_visible;
+        if (running, visible) == self.tray_synced {
+            return;
+        }
+        self.tray_synced = (running, visible);
+        if let Some(state) = &self.tray_state {
+            if let Ok(mut guard) = state.lock() {
+                guard.engine_running = running;
+                guard.window_visible = visible;
+            }
+        }
+        if let Some(handle) = &self.tray_handle {
+            handle.update(|_| {});
+        }
     }
 
     fn pump_engine_events(&mut self) {
@@ -623,7 +692,19 @@ impl SubmarineApp {
 
 impl eframe::App for SubmarineApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Krisp-style close behavior: the window close button hides to the
+        // tray instead of quitting — the engine keeps running and the tray
+        // menu's Quit is the real exit. Without a tray watcher the close
+        // falls through to a normal quit, otherwise the app would become
+        // unreachable.
+        if self.tray_handle.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.window_visible = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         self.pump_engine_events();
+        self.handle_tray_commands(ctx);
+        self.sync_tray_state();
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -863,6 +944,12 @@ fn enrollment_argument(mode: IsolationMode) -> PathBuf {
 }
 
 fn main() -> eframe::Result<()> {
+    let (tray_tx, tray_rx) = mpsc::channel();
+    let tray_parts = spawn_tray(tray_tx);
+    let (tray_state, tray_handle) = match tray_parts {
+        Some((state, handle)) => (Some(state), Some(handle)),
+        None => (None, None),
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([480.0, 640.0])
@@ -872,6 +959,13 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "submarine",
         options,
-        Box::new(|cc| Ok(Box::new(SubmarineApp::new(cc)))),
+        Box::new(|cc| {
+            Ok(Box::new(SubmarineApp::new(
+                cc,
+                tray_rx,
+                tray_state,
+                tray_handle,
+            )))
+        }),
     )
 }

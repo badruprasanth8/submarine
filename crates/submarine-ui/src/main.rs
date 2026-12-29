@@ -536,6 +536,20 @@ impl SubmarineApp {
         }
     }
 
+    /// Settings that shape the engine command line — input device, profile,
+    /// isolation mode — cannot hot-apply to a running engine: the capture
+    /// route, model plan and stream topology are fixed at spawn. Restarting
+    /// is nearly seamless for the meeting app because the virtual microphone
+    /// survives engine restarts by design, so apply the change immediately
+    /// rather than leaving the user wondering why nothing happened.
+    fn engine_setting_changed(&mut self) {
+        self.settings.save();
+        if self.engine.is_some() {
+            self.stop_engine();
+            self.start_engine();
+        }
+    }
+
     fn start_engine(&mut self) {
         // The user may have downloaded the models since launch precisely
         // because the banner told them to — re-evaluate rather than trust
@@ -1955,13 +1969,14 @@ impl eframe::App for SubmarineApp {
                             .on_hover_text(hint)
                             .changed()
                         {
-                            self.settings.save();
+                            self.engine_setting_changed();
                         }
                     }
                 });
 
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new("Isolation mode").strong().size(16.0));
+                let previous_mode = self.settings.mode;
                 egui::ComboBox::from_id_salt("mode")
                     .selected_text(self.settings.mode.label())
                     .show_ui(ui, |ui| {
@@ -1973,6 +1988,9 @@ impl eframe::App for SubmarineApp {
                             ui.selectable_value(&mut self.settings.mode, mode, mode.label());
                         }
                     });
+                if self.settings.mode != previous_mode {
+                    self.engine_setting_changed();
+                }
 
                 ui.add_space(4.0);
                 ui.label(egui::RichText::new("Input device").strong().size(16.0));
@@ -2002,7 +2020,7 @@ impl eframe::App for SubmarineApp {
                             .clicked()
                         {
                             self.settings.input_device = None;
-                            self.settings.save();
+                            self.engine_setting_changed();
                         }
                         for (label, value) in self.devices.clone() {
                             if ui
@@ -2013,7 +2031,7 @@ impl eframe::App for SubmarineApp {
                                 .clicked()
                             {
                                 self.settings.input_device = Some(value);
-                                self.settings.save();
+                                self.engine_setting_changed();
                             }
                         }
                     });

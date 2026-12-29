@@ -183,11 +183,27 @@ fn build_output<T: SizedSample + FromSample<f32>>(
     mut consumer: rtrb::Consumer<f32>,
     stats: OutputStats,
     output_started: Arc<AtomicBool>,
+    queue_capacity: usize,
+    prefill: usize,
 ) -> Result<cpal::Stream> {
     let channels = config.channels as usize;
     Ok(device.build_output_stream(
         config,
         move |data: &mut [T], _| {
+            if !output_started.load(Ordering::Acquire) {
+                let queued = queue_capacity.saturating_sub(consumer.slots());
+                if queued >= prefill {
+                    output_started.store(true, Ordering::Release);
+                } else {
+                    stats
+                        .callback_frames
+                        .fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
+                    for sample in data.iter_mut() {
+                        *sample = T::from_sample(0.0f32);
+                    }
+                    return;
+                }
+            }
             for frame in data.chunks_mut(channels) {
                 let frame_number = stats.callback_frames.fetch_add(1, Ordering::Relaxed) + 1;
                 let sample = match consumer.pop() {
@@ -202,6 +218,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                                 .last_underrun_frame
                                 .fetch_max(frame_number, Ordering::Relaxed);
                         }
+                        output_started.store(false, Ordering::Release);
                         0.0
                     }
                 };
@@ -487,6 +504,8 @@ fn main() -> Result<()> {
             output_rx,
             output_stats.clone(),
             output_started.clone(),
+            output_capacity,
+            prefill,
         )?,
         SampleFormat::I16 => build_output::<i16>(
             &output_device,
@@ -494,6 +513,8 @@ fn main() -> Result<()> {
             output_rx,
             output_stats.clone(),
             output_started.clone(),
+            output_capacity,
+            prefill,
         )?,
         SampleFormat::U16 => build_output::<u16>(
             &output_device,
@@ -501,6 +522,8 @@ fn main() -> Result<()> {
             output_rx,
             output_stats.clone(),
             output_started.clone(),
+            output_capacity,
+            prefill,
         )?,
         format => return Err(anyhow!("unsupported output format {format:?}")),
     };

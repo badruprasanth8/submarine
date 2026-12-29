@@ -19,6 +19,21 @@ ALLOWED = {
     "MIT/Apache-2.0",
     "Unlicense OR MIT",
     "Unlicense/MIT",
+    # GUI stack (egui/winit/eframe) permissive licenses.
+    "0BSD OR MIT OR Apache-2.0",
+    "Apache-2.0 AND MIT",
+    "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+    "BSD-2-Clause OR Apache-2.0 OR MIT",
+    "BSD-3-Clause OR Apache-2.0",
+    "BSL-1.0",
+    "CC0-1.0",
+    "(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0",
+    "MIT / Apache-2.0",
+    "MIT OR Apache-2.0 OR Zlib",
+    "MIT OR Zlib OR Apache-2.0",
+    "Unicode-3.0",
+    "Zlib",
+    "Zlib OR Apache-2.0 OR MIT",
 }
 
 output = subprocess.check_output(

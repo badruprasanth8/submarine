@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    FixedOutputSincResampler, IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock,
-    detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
-    resolve_profile_plan,
+    FixedOutputSincResampler, IsolationStream, PerformanceProfile,
+    SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
+    resolve_available_chunk_file, resolve_profile_plan,
 };
 
 const MAX_DRIFT_CORRECTION_PPM: f64 = 5_000.0;
@@ -684,6 +684,11 @@ fn main() -> Result<()> {
     let prefill = output_rate as usize * prefill_ms / 1000;
 
     let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = stop.clone();
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone());
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, stop);
+    }
     let output_started = Arc::new(AtomicBool::new(false));
     let input_dropped = Arc::new(AtomicU64::new(0));
     let worker_stop = stop.clone();
@@ -863,12 +868,20 @@ fn main() -> Result<()> {
     output_stream.play()?;
     println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
     if seconds == 0 {
-        // Continuous production mode: run until the process is terminated.
-        loop {
-            thread::sleep(Duration::from_secs(3600));
+        // Continuous production mode: run until SIGTERM/SIGINT sets the stop
+        // flag, and propagate worker failure instead of emitting silence.
+        while !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(500));
+            if worker.is_finished() {
+                // Fall through to the normal join below, which propagates the
+                // worker's error instead of emitting silence forever.
+                eprintln!("worker exited unexpectedly in continuous mode");
+                break;
+            }
         }
+    } else {
+        thread::sleep(Duration::from_secs(seconds));
     }
-    thread::sleep(Duration::from_secs(seconds));
     stop.store(true, Ordering::Release);
     drop(input_stream);
     drop(output_stream);

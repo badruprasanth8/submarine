@@ -156,6 +156,11 @@ impl Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+
+    /// Some(exit_status) when the child has exited on its own.
+    fn exited(&mut self) -> Option<bool> {
+        self.child.try_wait().ok().flatten().map(|_| true)
+    }
 }
 
 impl Drop for Engine {
@@ -175,6 +180,9 @@ struct SubmarineApp {
     devices: Vec<String>,
     enrollment_status: String,
     recorder: Option<EnrollmentRecorder>,
+    restart_attempts: u32,
+    next_restart_at: Option<std::time::Instant>,
+    user_stopped: bool,
 }
 
 impl SubmarineApp {
@@ -192,10 +200,15 @@ impl SubmarineApp {
                 "not enrolled".to_string()
             },
             recorder: None,
+            restart_attempts: 0,
+            next_restart_at: None,
+            user_stopped: true,
         }
     }
 
     fn start_engine(&mut self) {
+        self.user_stopped = false;
+        self.restart_attempts = 0;
         self.settings.save();
         match Engine::start(&self.settings) {
             Ok(engine) => {
@@ -208,7 +221,27 @@ impl SubmarineApp {
         }
     }
 
+    fn schedule_restart(&mut self, reason: String) {
+        // Exponential backoff capped at 30 s and 6 attempts; afterwards the
+        // user must restart manually so a permanently missing device does not
+        // loop forever.
+        if self.restart_attempts >= 6 {
+            self.device_state = "failed — restart manually".to_string();
+            self.engine_log
+                .push("giving up after 6 restart attempts".to_string());
+            self.user_stopped = true;
+            return;
+        }
+        let backoff_secs = 2u64.pow(self.restart_attempts).min(30);
+        self.next_restart_at =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(backoff_secs));
+        self.engine_log
+            .push(format!("{reason}; restarting in {backoff_secs}s"));
+    }
+
     fn stop_engine(&mut self) {
+        self.user_stopped = true;
+        self.next_restart_at = None;
         if let Some(mut engine) = self.engine.take() {
             engine.stop();
         }
@@ -216,6 +249,43 @@ impl SubmarineApp {
     }
 
     fn pump_engine_events(&mut self) {
+        // Scheduled restart after an unexpected exit (device loss recovery).
+        if self.engine.is_none()
+            && !self.user_stopped
+            && let Some(instant) = self.next_restart_at
+            && std::time::Instant::now() >= instant
+        {
+            self.next_restart_at = None;
+            self.restart_attempts += 1;
+            match Engine::start(&self.settings) {
+                Ok(engine) => {
+                    self.engine = Some(engine);
+                    self.device_state = "restarting".to_string();
+                    self.engine_log.push(format!(
+                        "engine restarted automatically (attempt {})",
+                        self.restart_attempts
+                    ));
+                }
+                Err(error) => {
+                    self.schedule_restart(format!("restart failed: {error}"));
+                }
+            }
+        }
+        // Detect unexpected child exit.
+        let exited = self
+            .engine
+            .as_mut()
+            .map(|engine| engine.exited().unwrap_or(false))
+            .unwrap_or(false);
+        if exited {
+            self.engine = None;
+            if !self.user_stopped {
+                self.device_state = "reconnecting".to_string();
+                self.schedule_restart("engine exited unexpectedly".to_string());
+            } else {
+                self.device_state = "stopped".to_string();
+            }
+        }
         let Some(engine) = &self.engine else { return };
         while let Ok(event) = engine.events.try_recv() {
             match event {

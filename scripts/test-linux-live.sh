@@ -140,7 +140,7 @@ except Exception:
     print("latency estimate skipped: numpy is not available")
     raise SystemExit
 
-def envelope_onset(path, rate):
+def envelope(path, rate):
     if os.path.getsize(path) == 0:
         return None
     samples = np.fromfile(path, dtype=np.int16)
@@ -149,17 +149,48 @@ def envelope_onset(path, rate):
     if count == 0:
         return None
     blocks = samples[: count * width].reshape(count, width).astype(np.float32) / 32768.0
-    energy = np.sqrt(np.mean(blocks * blocks, axis=1))
+    return np.sqrt(np.mean(blocks * blocks, axis=1))
+
+def envelope_onset(path, rate):
+    energy = envelope(path, rate)
+    if energy is None:
+        return None
     peak = float(energy.max())
     if peak <= 0:
         return None
-    threshold = max(0.0005, peak * 0.05)
+    threshold = max(0.0005, peak * 0.2)
     active = (energy > threshold).astype(np.int32)
     sustained = np.convolve(active, np.ones(5, dtype=np.int32), mode="valid")
     starts = np.flatnonzero(sustained >= 5)
     if len(starts) == 0:
         return None
-    return float(starts[0] * width / rate)
+    return float(starts[0] / 100)
+
+def envelope_latency(input_path, capture_path):
+    source = envelope(input_path, 16_000)
+    capture = envelope(capture_path, 48_000)
+    if source is None or capture is None or len(source) < 20:
+        return None
+    playback_start = 100
+    best = None
+    for lag in range(101):
+        start = playback_start + lag
+        count = min(len(source), len(capture) - start)
+        if count < 20:
+            continue
+        first = source[:count]
+        second = capture[start : start + count]
+        first = first - first.mean()
+        second = second - second.mean()
+        scale = first.std() * second.std()
+        if scale <= 0:
+            continue
+        score = float(np.dot(first, second) / (count * scale))
+        if best is None or score > best[1]:
+            best = (lag, score)
+    if best is None:
+        return None
+    return best[0] * 10, best[1]
 
 input_onset = envelope_onset(sys.argv[1], 16_000)
 capture_onset = envelope_onset(sys.argv[2], 48_000)
@@ -172,6 +203,9 @@ if input_onset is not None and capture_onset is not None:
     )
 else:
     print("latency estimate unavailable: no clear input or output onset")
+correlation = envelope_latency(sys.argv[1], sys.argv[2])
+if correlation is not None:
+    print("latency_xcorr_ms={:.0f} envelope_score={:.3f}".format(*correlation))
 PY
 
 if command -v ffmpeg >/dev/null 2>&1; then

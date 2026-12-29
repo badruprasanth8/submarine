@@ -30,7 +30,11 @@ Download the archive for your platform from a release (or CI artifact) and extra
 | Windows arm64 | `submarine-windows-arm64.zip` | same as x64, for ARM machines |
 | macOS arm64 | `submarine-macos-arm64.tar.gz` | virtual-mic backend still in validation — see issue #9 |
 
-The model weights are bundled inside the archive — extraction is the whole install. Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.
+The model weights are bundled inside the archive — extraction is the whole install.
+
+Platform minimums: Windows 10+, macOS 14+ (the bundled ONNX
+Runtime 1.32 is built for the macOS 14 SDK), or 64-bit Linux with
+glibc 2.35+. Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.
 
 ## Product principles
 

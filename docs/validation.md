@@ -179,3 +179,14 @@ Unlike the perfectly periodic synthetic fixtures, SI-SDR here is meaningful:
 +10 dB of improvement on real recorded speech with a same-level competing
 talker is strong evidence the enrollment actually selects the user's voice.
 
+
+### Bluetooth input detection
+
+The engine prints `input_device_name` and `input_bluetooth_detected` at
+startup and adds `bluetooth_bandwidth_risk` to `input_warnings` when the input
+device is a Bluetooth headset. Rationale: HFP/HSP links carry microphone audio
+in narrowband (8 kHz) or wideband (16 kHz) speech codecs, destroying the
+bandwidth target-speaker isolation depends on. Detection is best-effort:
+exact device names (`bluez`/`bluetooth`/`airpods`/`headset` heuristics) or the
+PulseAudio `device.bus = bluetooth` property when capturing through the
+`pulse` wrapper device. A wired or USB microphone is strongly recommended.

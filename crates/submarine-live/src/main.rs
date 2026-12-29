@@ -205,7 +205,10 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     return;
                 }
             }
-            let max_queued = prefill.saturating_mul(3);
+            let callback_frames_len = data.len() / channels;
+            let max_queued = prefill
+                .saturating_mul(3)
+                .max(prefill.saturating_add(callback_frames_len));
             let mut stale = consumer.slots().saturating_sub(max_queued);
             while stale > 0 {
                 let count = stale.min(4096);

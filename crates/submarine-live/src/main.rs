@@ -358,6 +358,10 @@ fn main() -> Result<()> {
         let mut rendered_output = Vec::with_capacity(frame * 8);
         let mut processed_samples = 0u64;
         let mut output_dropped = 0u64;
+        let mut queue_observations = 0u64;
+        let mut queue_sum = 0u64;
+        let mut queue_min = usize::MAX;
+        let mut queue_max = 0usize;
 
         while !worker_stop.load(Ordering::Acquire) {
             if input_rx.slots() == 0 {
@@ -392,6 +396,12 @@ fn main() -> Result<()> {
                     worker_output_started.store(true, Ordering::Release);
                 }
                 let queued = output_capacity.saturating_sub(output_tx.slots());
+                if worker_output_started.load(Ordering::Acquire) {
+                    queue_observations += 1;
+                    queue_sum += queued as u64;
+                    queue_min = queue_min.min(queued);
+                    queue_max = queue_max.max(queued);
+                }
                 let ppm = drift.update(
                     queued,
                     output_rate,
@@ -400,7 +410,15 @@ fn main() -> Result<()> {
                 output_resampler.set_correction_ppm(ppm);
             }
         }
-        Ok((stream, processed_samples, output_dropped))
+        Ok((
+            stream,
+            processed_samples,
+            output_dropped,
+            queue_observations,
+            queue_sum,
+            queue_min,
+            queue_max,
+        ))
     });
 
     let input_dropped = Arc::new(AtomicU64::new(0));
@@ -462,8 +480,15 @@ fn main() -> Result<()> {
     stop.store(true, Ordering::Release);
     drop(input_stream);
     drop(output_stream);
-    let (stream, processed_samples, output_dropped) =
-        worker.join().map_err(|_| anyhow!("worker panicked"))??;
+    let (
+        stream,
+        processed_samples,
+        output_dropped,
+        queue_observations,
+        queue_sum,
+        queue_min,
+        queue_max,
+    ) = worker.join().map_err(|_| anyhow!("worker panicked"))??;
     let summary = stream.stats().summary();
     println!(
         "processed_s={:.3}",
@@ -476,6 +501,15 @@ fn main() -> Result<()> {
         output_underruns.load(Ordering::Relaxed),
         callback_frames.load(Ordering::Relaxed)
     );
+    if queue_observations > 0 {
+        let average = queue_sum as f64 / queue_observations as f64;
+        println!(
+            "output_queue_ms min={:.1} avg={:.1} max={:.1}",
+            queue_min as f64 * 1000.0 / output_rate as f64,
+            average * 1000.0 / output_rate as f64,
+            queue_max as f64 * 1000.0 / output_rate as f64
+        );
+    }
     println!(
         "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
         summary.inference_runs,

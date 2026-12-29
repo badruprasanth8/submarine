@@ -841,6 +841,57 @@ fn enrollment_path() -> PathBuf {
     dir
 }
 
+/// Hard-failure quality gates for an enrollment recording. A silent or
+/// clipped enrollment still "saves" without these checks, and the user then
+/// gets garbage isolation with no hint why — the worst kind of failure for
+/// a voice product. Returns the user-facing reason when unusable.
+fn enrollment_quality_failure(samples: &[f32], source_rate: usize) -> Option<String> {
+    if samples.is_empty() || source_rate == 0 {
+        return Some("no audio captured".to_string());
+    }
+    let seconds = samples.len() as f32 / source_rate as f32;
+    if seconds < 3.0 {
+        return Some(format!(
+            "too short ({seconds:.1}s) — speak for at least 3 s"
+        ));
+    }
+    let sum_sq: f64 = samples
+        .iter()
+        .map(|sample| (*sample as f64) * (*sample as f64))
+        .sum();
+    let rms = (sum_sq / samples.len() as f64).sqrt() as f32;
+    let rms_db = 20.0 * rms.max(1e-9).log10();
+    if rms_db < -45.0 {
+        return Some(format!(
+            "too quiet ({rms_db:.0} dB) — speak louder or move the microphone closer"
+        ));
+    }
+    let clipped = samples.iter().filter(|sample| sample.abs() > 0.98).count();
+    let clip_ratio = clipped as f32 / samples.len() as f32;
+    if clip_ratio > 0.01 {
+        return Some("clipping — move farther from the microphone or lower its gain".to_string());
+    }
+    // Mostly-silence guard: windows of 20 ms below -50 dBFS. A recording
+    // that is half dead air teaches the embedding more room tone than voice.
+    let window = source_rate / 50;
+    let windows: Vec<f32> = samples
+        .chunks(window)
+        .filter(|chunk| !chunk.is_empty())
+        .map(|chunk| {
+            let mean_sq: f32 = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32;
+            mean_sq.sqrt()
+        })
+        .collect();
+    let silent = windows
+        .iter()
+        .filter(|rms| **rms < 10f32.powf(-50.0 / 20.0))
+        .count();
+    if !windows.is_empty() && silent as f32 / windows.len() as f32 > 0.5 {
+        return Some("mostly silence — speak continuously while recording".to_string());
+    }
+    None
+}
+
 /// Existing enrollment recordings as (member index, path), primary first.
 /// Member numbering matches the engine's enrollment_2..8.wav slot scheme.
 fn enrollment_members() -> Vec<(u32, PathBuf)> {
@@ -1049,10 +1100,12 @@ impl SubmarineApp {
                                 .map(|s| s.clone())
                                 .unwrap_or_default();
                             let seconds = recorded.len() as f32 / recorder.source_rate as f32;
-                            let samples = resample_to_16k(&recorded, recorder.source_rate);
-                            self.enrollment_status = if seconds < 3.0 {
-                                format!("too short ({seconds:.1}s) — speak for at least 3 s")
+                            self.enrollment_status = if let Some(reason) =
+                                enrollment_quality_failure(&recorded, recorder.source_rate)
+                            {
+                                reason
                             } else {
+                                let samples = resample_to_16k(&recorded, recorder.source_rate);
                                 match write_wav16(&enrollment_path(), &samples) {
                                     Ok(()) => {
                                         self.wizard_step = Some(3);
@@ -1340,12 +1393,12 @@ impl eframe::App for SubmarineApp {
                                     .map(|s| s.clone())
                                     .unwrap_or_default();
                                 let seconds = recorded.len() as f32 / recorder.source_rate as f32;
-                                let samples = resample_to_16k(&recorded, recorder.source_rate);
-                                self.enrollment_status = if seconds < 3.0 {
-                                    format!(
-                                        "too short ({seconds:.1}s) — need at least 3 s of speech"
-                                    )
+                                self.enrollment_status = if let Some(reason) =
+                                    enrollment_quality_failure(&recorded, recorder.source_rate)
+                                {
+                                    reason
                                 } else {
+                                    let samples = resample_to_16k(&recorded, recorder.source_rate);
                                     let Some(target) = self.next_enrollment_slot() else {
                                         self.enrollment_status =
                                             "group full (8 members) — delete a member file first"
@@ -1642,4 +1695,76 @@ fn main() -> eframe::Result<()> {
             )))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enrollment_quality_failure;
+
+    fn tone(seconds: f32, amplitude: f32, rate: usize) -> Vec<f32> {
+        (0..(seconds * rate as f32) as usize)
+            .map(|i| amplitude * (i as f32 * 0.05).sin())
+            .collect()
+    }
+
+    #[test]
+    fn clean_speech_like_recording_passes() {
+        let samples = tone(4.0, 0.3, 48_000);
+        assert_eq!(enrollment_quality_failure(&samples, 48_000), None);
+    }
+
+    #[test]
+    fn short_recording_fails() {
+        let samples = tone(1.5, 0.3, 48_000);
+        let failure = enrollment_quality_failure(&samples, 48_000).unwrap();
+        assert!(failure.contains("too short"), "{failure}");
+    }
+
+    #[test]
+    fn quiet_recording_fails() {
+        let samples = tone(4.0, 0.001, 48_000);
+        let failure = enrollment_quality_failure(&samples, 48_000).unwrap();
+        assert!(failure.contains("too quiet"), "{failure}");
+    }
+
+    #[test]
+    fn clipped_recording_fails() {
+        let mut samples = tone(4.0, 0.3, 48_000);
+        // 2% hard-clipped peaks — over the 1% gate.
+        for index in (0..samples.len()).step_by(50) {
+            samples[index] = 1.0;
+        }
+        let failure = enrollment_quality_failure(&samples, 48_000).unwrap();
+        assert!(failure.contains("clipping"), "{failure}");
+    }
+
+    #[test]
+    fn mostly_silence_fails() {
+        let mut samples = vec![0.0f32; 48_000 * 4];
+        // One second of voice in four seconds of dead air.
+        for (index, sample) in samples.iter_mut().enumerate().take(48_000) {
+            *sample = 0.3 * (index as f32 * 0.05).sin();
+        }
+        let failure = enrollment_quality_failure(&samples, 48_000).unwrap();
+        assert!(failure.contains("mostly silence"), "{failure}");
+    }
+
+    #[test]
+    fn speech_with_pauses_passes() {
+        // Alternating 200 ms voice / 100 ms gaps — natural speech rhythm,
+        // well under the half-dead-air gate.
+        let rate = 48_000usize;
+        let mut samples = Vec::new();
+        for block in 0..40 {
+            let voiced = block % 3 != 2;
+            for index in 0..rate / 10 {
+                samples.push(if voiced {
+                    0.3 * (index as f32 * 0.05).sin()
+                } else {
+                    0.0
+                });
+            }
+        }
+        assert_eq!(enrollment_quality_failure(&samples, rate), None);
+    }
 }

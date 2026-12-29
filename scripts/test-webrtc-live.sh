@@ -72,7 +72,7 @@ browser_pid=$!
 # running on a fixed schedule.
 ready=0
 for _ in $(seq 1 80); do
-  if [[ -f "$ready_file" ]]; then
+  if grep -q ready "$ready_file" 2>/dev/null; then
     ready=1
     break
   fi

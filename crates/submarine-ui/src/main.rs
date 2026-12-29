@@ -63,6 +63,14 @@ struct Settings {
     input_device: Option<String>,
     start_with_computer: bool,
     minimize_to_tray: bool,
+    /// serde(default) so settings saved before this field existed still
+    /// load — otherwise an upgrade silently wipes the whole configuration.
+    #[serde(default = "default_enrichment")]
+    enrichment: bool,
+}
+
+fn default_enrichment() -> bool {
+    true
 }
 
 impl Default for Settings {
@@ -73,6 +81,7 @@ impl Default for Settings {
             input_device: None,
             start_with_computer: false,
             minimize_to_tray: true,
+            enrichment: true,
         }
     }
 }
@@ -138,6 +147,10 @@ impl Engine {
             // meeting apps select as their input.
             .arg("virtual")
             .env("SUBMARINE_PROFILE", settings.profile.as_env())
+            .env(
+                "SUBMARINE_ENRICH",
+                if settings.enrichment { "on" } else { "off" },
+            )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(device) = &settings.input_device {
@@ -892,6 +905,13 @@ impl eframe::App for SubmarineApp {
             }
             if ui
                 .checkbox(&mut self.settings.minimize_to_tray, "Minimize to tray")
+                .changed()
+            {
+                self.settings.save();
+            }
+            if ui
+                .checkbox(&mut self.settings.enrichment, "Voice enrichment")
+                .on_hover_text("high-pass, presence EQ and compressor on the isolated voice")
                 .changed()
             {
                 self.settings.save();

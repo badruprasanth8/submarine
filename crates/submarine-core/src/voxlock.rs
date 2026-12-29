@@ -1,3 +1,17 @@
+//! Neural voice isolation: enrollment-conditioned speech extraction.
+//!
+//! The model separates the enrolled voice from competing speech and noise
+//! using an embedding produced at enrollment time. Conditioning tensors
+//! (enrollment embedding, key/value state) feed every inference call; LSTM
+//! state carries across chunks for temporal continuity.
+//!
+//! Measured capability (see docs/office-babble.md): cross-pitch voices are
+//! suppressed 20-40 dB, stationary noise 20-27 dB, the enrolled voice is
+//! fully retained — but same-pitch overlapping talkers pass through. That
+//! limit is architectural to the model weights; it is documented rather
+//! than hidden. Multi-phrase enrollment is auto-detected from the model
+//! metadata and improves long-call robustness, not pitch selectivity.
+
 use anyhow::{Result, anyhow};
 use ndarray::{Array2, ArrayD, ArrayViewD};
 use ort::session::{Session, builder::GraphOptimizationLevel};

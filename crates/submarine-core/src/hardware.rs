@@ -1,3 +1,9 @@
+//! Hardware capability probing reported to the UI and diagnostics.
+//!
+//! CPU model, core count, memory, and OS/architecture in one struct the
+//! support-copy button pastes verbatim. Kept dependency-free so the same
+//! code compiles on Linux, Windows, and macOS without cfg noise.
+
 #[derive(Clone, Debug)]
 pub struct HardwareInfo {
     pub os: &'static str,

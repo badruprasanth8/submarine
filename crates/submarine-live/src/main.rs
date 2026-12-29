@@ -1,3 +1,16 @@
+//! Submarine live engine: real-time voice isolation as a virtual microphone.
+//!
+//! Pipeline: capture mic -> resample to 16 kHz -> neural isolation (or
+//! spectral suppression in no-filter mode) -> enrichment -> resample back
+//! -> write into the virtual microphone feed that meeting apps open.
+//!
+//! Threading rules (AGENTS.md): audio callbacks only copy into bounded
+//! queues — all inference, resampling, and enrichment happens in the worker
+//! thread; overload drops are explicit and counted, never silent.
+//! Device loss is detected by callback silence and recovered by restart;
+//! the virtual microphone survives engine restarts so meeting capture
+//! does not drop mid-call.
+
 use anyhow::{Result, anyhow};
 use cpal::SampleFormat;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};

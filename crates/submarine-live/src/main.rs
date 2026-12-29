@@ -523,6 +523,17 @@ impl VirtualMic {
                     owned: false,
                 });
             }
+            if std::env::var("XDG_RUNTIME_DIR").is_err() {
+                // No verifiable ownership record is possible without a
+                // per-user runtime dir: adopt without ownership rather than
+                // risk tearing down the microphone of a live owner's call.
+                println!("virtual_microphone=clearvoice_microphone adopted=true owned=false");
+                return Ok(Self {
+                    sink_module,
+                    source_module,
+                    owned: false,
+                });
+            }
             // Owner dead or file absent: claim the modules so a later clean
             // shutdown unloads them exactly as if this process created them.
             Self::write_owner(sink_module.as_deref(), source_module.as_deref());
@@ -851,7 +862,9 @@ fn main() -> Result<()> {
     let mut input_source = input_source;
     // A PULSE_SOURCE already present in the environment is an explicit
     // capture route chosen outside Submarine; the guard must not override it.
-    let external_route = std::env::var("PULSE_SOURCE").is_ok();
+    let external_route = std::env::var("PULSE_SOURCE")
+        .ok()
+        .is_some_and(|value| !value.is_empty() && value != "@DEFAULT_SOURCE@");
     if input_device_name == "pulse" && input_source == "default" && !external_route {
         let default_name = pactl_default_source_name().unwrap_or_default();
         if default_name.contains("clearvoice") {

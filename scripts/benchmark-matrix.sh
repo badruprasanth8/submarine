@@ -40,6 +40,17 @@ for chunk_file in chunk_q8_mlp.ort chunk_int8.ort; do
   done
 done
 
+
+for profile in low balanced strong; do
+  name="profile_${profile}"
+  output="$output_dir/$name.wav"
+  log="$output_dir/$name.log"
+  echo "running $name"
+  SUBMARINE_PROFILE="$profile"     "$bench_bin" "$mix" "$enrollment" "$output"     >"$log" 2>&1
+  grep -E '^(performance_profile|rtf|output_fnv1a64|peak_rss_mib|inference_runs)=' "$log" || true
+  cases=$((cases + 1))
+done
+
 if ((cases == 0)); then
   echo "no benchmark cases ran; model files are missing from $model_dir" >&2
   exit 1

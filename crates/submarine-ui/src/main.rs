@@ -56,7 +56,7 @@ impl IsolationMode {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Settings {
     profile: Profile,
     mode: IsolationMode,
@@ -218,6 +218,9 @@ impl Drop for Engine {
 struct SubmarineApp {
     settings: Settings,
     engine: Option<Engine>,
+    /// Mode the running engine was started with — the settings dropdown can
+    /// change afterwards, and deletion decisions must follow the engine.
+    engine_mode: Option<IsolationMode>,
     engine_log: Vec<String>,
     device_state: String,
     input_warnings: String,
@@ -250,6 +253,7 @@ impl SubmarineApp {
         Self {
             settings: Settings::load(),
             engine: None,
+            engine_mode: None,
             engine_log: Vec::new(),
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
@@ -283,9 +287,16 @@ impl SubmarineApp {
         self.user_stopped = false;
         self.restart_attempts = 0;
         self.settings.save();
-        match Engine::start(&self.settings) {
+        self.start_engine_with_mode(self.settings.mode);
+    }
+
+    fn start_engine_with_mode(&mut self, mode: IsolationMode) {
+        let mut start_settings = self.settings.clone();
+        start_settings.mode = mode;
+        match Engine::start(&start_settings) {
             Ok(engine) => {
                 self.engine = Some(engine);
+                self.engine_mode = Some(mode);
                 self.device_state = "starting".to_string();
             }
             Err(error) => {
@@ -318,6 +329,7 @@ impl SubmarineApp {
         if let Some(mut engine) = self.engine.take() {
             engine.stop();
         }
+        self.engine_mode = None;
         self.device_state = "stopped".to_string();
     }
 
@@ -400,7 +412,12 @@ impl SubmarineApp {
         {
             self.next_restart_at = None;
             self.restart_attempts += 1;
-            match Engine::start(&self.settings) {
+            // Resume the mode the lost engine was running, not whatever the
+            // dropdown shows now.
+            let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
+            let mut start_settings = self.settings.clone();
+            start_settings.mode = resume_mode;
+            match Engine::start(&start_settings) {
                 Ok(engine) => {
                     self.engine = Some(engine);
                     self.device_state = "restarting".to_string();
@@ -491,6 +508,24 @@ fn enrollment_path() -> PathBuf {
     let mut dir = private_config_dir();
     dir.push("enrollment.wav");
     dir
+}
+
+/// Existing enrollment recordings as (member index, path), primary first.
+/// Member numbering matches the engine's enrollment_2..8.wav slot scheme.
+fn enrollment_members() -> Vec<(u32, PathBuf)> {
+    let mut members = Vec::new();
+    let primary = enrollment_path();
+    if primary.exists() {
+        members.push((1, primary));
+    }
+    let dir = private_config_dir();
+    for index in 2..=8u32 {
+        let candidate = dir.join(format!("enrollment_{index}.wav"));
+        if candidate.exists() {
+            members.push((index, candidate));
+        }
+    }
+    members
 }
 
 fn write_wav16(path: &std::path::Path, samples: &[f32]) -> anyhow::Result<()> {
@@ -891,6 +926,100 @@ impl eframe::App for SubmarineApp {
                 ui.label(&self.enrollment_status);
             });
 
+            // Group member management: enrolled voices are biometric data the
+            // user must be able to inspect and delete individually.
+            let members = enrollment_members();
+            if !members.is_empty() {
+                ui.add_space(4.0);
+                ui.label("Enrolled voices");
+                let mut remove: Option<PathBuf> = None;
+                for (index, path) in &members {
+                    ui.horizontal(|ui| {
+                        let role = if *index == 1 { "you" } else { "member" };
+                        ui.label(format!(
+                            "{role} — {}",
+                            path.file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default()
+                        ));
+                        if ui.small_button("delete").clicked() {
+                            remove = Some(path.clone());
+                        }
+                    });
+                }
+                if let Some(path) = remove {
+                    match std::fs::remove_file(&path) {
+                        Ok(()) => {
+                            self.enrollment_status = format!(
+                                "removed {}",
+                                path.file_name()
+                                    .map(|n| n.to_string_lossy().to_string())
+                                    .unwrap_or_default()
+                            );
+                            // A running engine still carries the deleted
+                            // voice's isolation stream: without a restart it
+                            // keeps passing that voice after the UI reported
+                            // it removed. Restart so deletion takes effect —
+                            // but only when the voice is actually loaded:
+                            // passthrough mode runs no isolation streams at
+                            // all, and Individual mode only loads the primary
+                            // enrollment, so restarting there would interrupt
+                            // the call's virtual microphone for nothing.
+                            // The running engine's mode decides, not the
+                            // dropdown: switching modes does not reconfigure
+                            // a live engine, so a Group engine keeps passing
+                            // deleted secondaries even after the user selects
+                            // Individual in the UI.
+                            let active_mode = self.engine_mode.unwrap_or(self.settings.mode);
+                            let in_use = match active_mode {
+                                IsolationMode::GroupNoFilter => false,
+                                IsolationMode::Group => true,
+                                IsolationMode::Individual => path == enrollment_path(),
+                            };
+                            if in_use && self.engine.is_some() {
+                                let resume_mode = active_mode;
+                                self.stop_engine();
+                                // Restarting applies the settings dropdown's
+                                // current mode — but the user only touched
+                                // enrollment, so resume what was running. A
+                                // mode switch the user actually wants is
+                                // applied by pressing start/stop or is already
+                                // pending for the next manual start.
+                                // No isolation mode can start without at
+                                // least one enrolled voice — restarting with
+                                // an empty enrollment list would just fail
+                                // into the auto-recovery retry loop.
+                                let can_restart = match resume_mode {
+                                    IsolationMode::GroupNoFilter => true,
+                                    IsolationMode::Individual => enrollment_path().exists(),
+                                    IsolationMode::Group => !enrollment_members().is_empty(),
+                                };
+                                if can_restart {
+                                    self.start_engine_with_mode(resume_mode);
+                                    // stop_engine() above marked this a manual
+                                    // stop, but the deletion restart is part of
+                                    // normal operation — re-arm auto-recovery
+                                    // or the next unexpected exit leaves the
+                                    // virtual microphone offline.
+                                    self.user_stopped = false;
+                                    self.restart_attempts = 0;
+                                    self.enrollment_status
+                                        .push_str(" — engine restarted to apply");
+                                } else {
+                                    // Deleting the only voice Individual mode
+                                    // can use leaves nothing to restart into.
+                                    self.enrollment_status
+                                        .push_str(" — engine stopped; enroll again to restart");
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.enrollment_status = format!("delete failed: {error}");
+                        }
+                    }
+                }
+            }
+
             ui.add_space(8.0);
             ui.separator();
             if ui
@@ -962,7 +1091,14 @@ fn enrollment_argument(mode: IsolationMode) -> PathBuf {
         IsolationMode::Individual => enrollment_path(),
         IsolationMode::GroupNoFilter => PathBuf::from("passthrough"),
         IsolationMode::Group => {
-            let mut members = vec![enrollment_path()];
+            // Every member is conditional, the primary included: users can
+            // delete their own enrollment while keeping the group, and a
+            // missing file in this list aborts engine startup.
+            let mut members = Vec::new();
+            let primary = enrollment_path();
+            if primary.exists() {
+                members.push(primary);
+            }
             let dir = private_config_dir();
             for index in 2..=8 {
                 let member = dir.join(format!("enrollment_{index}.wav"));

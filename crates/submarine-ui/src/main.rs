@@ -297,6 +297,9 @@ struct SubmarineApp {
     quitting: bool,
     /// Last state pushed to the tray, so `update` only fires on change.
     tray_synced: (bool, bool),
+    /// When the diagnostics bundle was last copied — drives the transient
+    /// "copied" confirmation next to the button.
+    diagnostics_copied_at: Option<std::time::Instant>,
 }
 
 impl SubmarineApp {
@@ -352,6 +355,7 @@ impl SubmarineApp {
             window_visible: true,
             quitting: false,
             tray_synced: (false, true),
+            diagnostics_copied_at: None,
         };
         // Restore the engine state the user left the app in: with
         // start-with-computer enabled this is what makes the microphone
@@ -360,6 +364,74 @@ impl SubmarineApp {
             app.start_engine();
         }
         app
+    }
+
+    /// Everything needed to reproduce a support report without asking the
+    /// user command-line questions: versions, platform, settings, engine
+    /// state and the recent engine log. Audio content is never included —
+    /// device names and file presence only.
+    fn diagnostics_report(&self) -> String {
+        let mut report = String::new();
+        report.push_str(&format!("submarine-ui {}\n", env!("CARGO_PKG_VERSION")));
+        report.push_str(&format!(
+            "platform: {} {}\n",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        ));
+        report.push_str(&format!(
+            "engine: {} device_state={} restart_attempts={}\n",
+            if self.engine.is_some() {
+                "running"
+            } else {
+                "not running"
+            },
+            self.device_state,
+            self.restart_attempts
+        ));
+        report.push_str(&format!(
+            "settings: profile={:?} mode={:?} enrichment={} start_with_computer={} engine_enabled={}\n",
+            self.settings.profile,
+            self.settings.mode,
+            self.settings.enrichment,
+            self.settings.start_with_computer,
+            self.settings.engine_enabled
+        ));
+        report.push_str(&format!(
+            "input device: {}\n",
+            self.settings.input_device.as_deref().unwrap_or("system default")
+        ));
+        if let Some(output) = &self.settings.output_device {
+            report.push_str(&format!("output device: {output}\n"));
+        }
+        report.push_str(&format!(
+            "input devices seen: {}\n",
+            if self.devices.is_empty() {
+                "none".to_string()
+            } else {
+                self.devices.join(", ")
+            }
+        ));
+        report.push_str(&format!(
+            "enrollment: {} model files: {}\n",
+            if enrollment_path().exists() {
+                "present"
+            } else {
+                "missing"
+            },
+            if self.model_missing {
+                "missing"
+            } else {
+                "present"
+            }
+        ));
+        report.push_str(&format!("input warnings: {}\n", self.input_warnings));
+        report.push_str("recent engine log:\n");
+        for line in self.engine_log.iter().rev().take(60).rev() {
+            report.push_str("  ");
+            report.push_str(line);
+            report.push('\n');
+        }
+        report
     }
 
     /// Live microphone level while enrolling: the user must see their voice
@@ -1414,6 +1486,34 @@ impl eframe::App for SubmarineApp {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.label(format!("input warnings: {}", self.input_warnings));
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Copy diagnostics")
+                        .on_hover_text(
+                            "copies versions, settings, device state and the recent engine log — paste it into a bug report",
+                        )
+                        .clicked()
+                    {
+                        let report = self.diagnostics_report();
+                        ui.ctx().copy_text(report);
+                        self.diagnostics_copied_at = Some(std::time::Instant::now());
+                    }
+                    if let Some(copied) = self.diagnostics_copied_at {
+                        if copied.elapsed() < std::time::Duration::from_secs(2) {
+                            ui.label(
+                                egui::RichText::new("copied")
+                                    .color(egui::Color32::from_rgb(80, 200, 120)),
+                            );
+                            // The confirmation expires on a timer — drive the
+                            // repaint clock or it would linger until the next
+                            // interaction.
+                            ui.ctx()
+                                .request_repaint_after(std::time::Duration::from_millis(300));
+                        } else {
+                            self.diagnostics_copied_at = None;
+                        }
+                    }
+                });
                 ui.label("Engine log");
                 egui::ScrollArea::vertical()
                     .max_height(160.0)

@@ -347,4 +347,63 @@ mod tests {
         assert!(faster_out.len() < neutral_out.len());
         assert!(slower_out.len() > neutral_out.len());
     }
+
+    #[test]
+    fn same_rate_linear_is_passthrough() {
+        let mut resampler = StreamingLinearResampler::new(16_000, 16_000);
+        let input: Vec<f32> = (0..100).map(|i| i as f32 * 0.01).collect();
+        let mut output = Vec::new();
+        resampler.process(&input, &mut output);
+        assert_eq!(output, input);
+    }
+
+    #[test]
+    fn downsample_ratio_is_correct() {
+        // 48 kHz -> 16 kHz over many small chunks must produce almost
+        // exactly one third as many samples — drift here would break the
+        // engine's real-time pacing.
+        let mut resampler = StreamingLinearResampler::new(48_000, 16_000);
+        let mut total_out = 0usize;
+        let mut total_in = 0usize;
+        for _ in 0..100 {
+            let input = vec![0.1f32; 480];
+            total_in += input.len();
+            let mut output = Vec::new();
+            resampler.process(&input, &mut output);
+            total_out += output.len();
+        }
+        let ratio = total_out as f64 / total_in as f64;
+        assert!((ratio - 1.0 / 3.0).abs() < 0.01, "ratio {ratio}");
+    }
+
+    #[test]
+    fn correction_is_clamped() {
+        let mut resampler = StreamingLinearResampler::new(48_000, 16_000);
+        resampler.set_correction_ppm(999_999.0);
+        // Clamped at +5000 ppm: still consumes input faster than base.
+        let input = vec![0.1f32; 4800];
+        let mut output = Vec::new();
+        resampler.process(&input, &mut output);
+        // Must not panic, explode, or produce absurd sample counts.
+        assert!(output.len() < 4800, "len {}", output.len());
+    }
+
+    #[test]
+    fn sine_survives_resampling_continuously() {
+        // Feeding a sine in small chunks must yield finite output with
+        // roughly the input amplitude — no amplitude collapse or NaN.
+        let mut resampler = StreamingLinearResampler::new(44_100, 16_000);
+        let mut all = Vec::new();
+        for chunk in 0..50 {
+            let input: Vec<f32> = (0..441)
+                .map(|i| {
+                    ((chunk * 441 + i) as f32 * 200.0 * 2.0 * std::f32::consts::PI / 44_100.0).sin()
+                })
+                .collect();
+            resampler.process(&input, &mut all);
+        }
+        assert!(all.iter().all(|s| s.is_finite()));
+        let peak = all.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
+        assert!(peak > 0.5, "peak {peak}");
+    }
 }

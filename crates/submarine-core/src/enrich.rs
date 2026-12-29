@@ -216,4 +216,74 @@ mod tests {
         chain.process(&mut frame);
         assert!(frame.iter().all(|&v| v == 0.123));
     }
+
+    #[test]
+    fn silence_produces_silence() {
+        // Noise-only regions must not be pumped upward: zero input has to
+        // stay exactly zero through the whole chain.
+        let mut chain = EnrichmentChain::new();
+        let mut frame = vec![0.0f32; 320];
+        chain.process(&mut frame);
+        assert!(frame.iter().all(|s| *s == 0.0));
+    }
+
+    #[test]
+    fn high_pass_removes_dc() {
+        // A constant DC offset is inaudible rumble: after the high-pass
+        // settles, output must decay toward zero.
+        let mut chain = EnrichmentChain::new();
+        let mut frame = vec![0.5f32; SAMPLE_RATE as usize];
+        chain.process(&mut frame);
+        let tail_rms = (frame[frame.len() - 1600..]
+            .iter()
+            .map(|s| s * s)
+            .sum::<f32>()
+            / 1600.0)
+            .sqrt();
+        assert!(tail_rms < 0.01, "dc tail rms {tail_rms}");
+    }
+
+    #[test]
+    fn loud_sine_is_compressed() {
+        // A sustained loud tone must come out quieter than it went in once
+        // the compressor envelope has engaged.
+        let mut chain = EnrichmentChain::new();
+        let mut peak = 0.0f32;
+        let rate = SAMPLE_RATE as usize;
+        for block in 0..20 {
+            let mut frame: Vec<f32> = (0..320)
+                .map(|i| {
+                    0.9 * ((block * 320 + i) as f32 * 440.0 * 2.0 * std::f32::consts::PI
+                        / rate as f32)
+                        .sin()
+                })
+                .collect();
+            chain.process(&mut frame);
+            if block == 19 {
+                peak = frame.iter().map(|s| s.abs()).fold(0.0, f32::max);
+            }
+        }
+        assert!(peak < 0.9, "compressed peak {peak}");
+    }
+
+    #[test]
+    fn disabled_chain_is_transparent() {
+        let mut chain = EnrichmentChain::new();
+        chain.enabled = false;
+        let original: Vec<f32> = (0..320).map(|i| (i as f32) * 0.001).collect();
+        let mut frame = original.clone();
+        chain.process(&mut frame);
+        assert_eq!(frame, original);
+    }
+
+    #[test]
+    fn output_is_finite_for_extreme_input() {
+        // Clipped/garbage input must never produce NaN or inf downstream.
+        let mut chain = EnrichmentChain::new();
+        let mut frame = vec![1.0f32; 320];
+        frame[0] = 10.0;
+        frame[1] = -10.0;
+        chain.process(&mut frame);
+        assert!(frame.iter().all(|s| s.is_finite()));
+    }
 }

@@ -142,3 +142,22 @@ perfectly periodic, so lossy neural reconstruction is penalized far beyond
 perceptual relevance. Reference measurements on the current fixtures:
 interferer attenuation about -42 dB, noise attenuation about -27 dB, target
 retention about +0.5 dB.
+
+## Input quality warnings and device state
+
+`submarine-live` analyzes input frames in the worker thread (never in the
+real-time callback) and reports machine-parseable audio-chain health:
+
+- `input_clipped_ratio`, `input_peak_dbfs`, `input_rms_dbfs`,
+  `noise_floor_dbfs` — clipping, level, and noise-floor measurements.
+- `input_warnings` — `clipping` when more than 0.1% of samples clip,
+  `low_input_level` below -45 dBFS RMS, `high_noise_floor` above -35 dBFS.
+- `input_stream_errors`/`output_stream_errors` and `device_state`
+  (`active`/`degraded`) — stream callback errors, e.g. device loss mid-run.
+  Honest state reporting is the first step of #28; automatic reconnection is
+  tracked there separately.
+
+Verified locally: clean mixture produces `input_warnings=none`; a 3x-amplified
+clipped mixture produces `input_warnings=clipping`. These measurements feed
+the tray UI's headset guidance in #26. Bluetooth/narrowband codec detection
+requires OS-level device information and is tracked in that issue.

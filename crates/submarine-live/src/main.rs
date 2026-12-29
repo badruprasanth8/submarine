@@ -49,6 +49,97 @@ impl QueueDrift {
     }
 }
 
+/// Input quality measurements for headset/audio-chain warnings (#26).
+/// Analyzed in the worker thread only; never in the real-time callback.
+struct InputQuality {
+    samples: u64,
+    sumsq: f64,
+    peak: f32,
+    window_sumsq: f64,
+    window_count: u64,
+    window_rms: Vec<f32>,
+}
+
+impl InputQuality {
+    fn new() -> Self {
+        Self {
+            samples: 0,
+            sumsq: 0.0,
+            peak: 0.0,
+            window_sumsq: 0.0,
+            window_count: 0,
+            window_rms: Vec::new(),
+        }
+    }
+
+    fn observe(&mut self, frame: &[f32]) {
+        let window = (SAMPLE_RATE / 20) as u64; // 50 ms windows
+        for &sample in frame {
+            let magnitude = sample.abs();
+            self.peak = self.peak.max(magnitude);
+            self.sumsq += (sample as f64) * (sample as f64);
+            self.window_sumsq += (sample as f64) * (sample as f64);
+            self.samples += 1;
+            self.window_count += 1;
+            if self.window_count == window {
+                self.window_rms
+                    .push((self.window_sumsq / window as f64).sqrt() as f32);
+                self.window_sumsq = 0.0;
+                self.window_count = 0;
+            }
+        }
+    }
+
+    fn dbfs(value: f64) -> f64 {
+        20.0 * value.max(1e-9).log10()
+    }
+
+    fn report(
+        &self,
+        callback_samples: u64,
+        callback_clipped: u64,
+    ) -> (f64, f64, f64, f64, Vec<&'static str>) {
+        let rms = if self.samples > 0 {
+            (self.sumsq / self.samples as f64).sqrt()
+        } else {
+            0.0
+        };
+        let clipped_ratio = if callback_samples > 0 {
+            callback_clipped as f64 / callback_samples as f64
+        } else {
+            0.0
+        };
+        let noise_floor = if self.window_rms.is_empty() {
+            0.0
+        } else {
+            let mut sorted = self.window_rms.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            let index = (sorted.len() / 10).min(sorted.len() - 1);
+            sorted[index] as f64
+        };
+        let mut warnings = Vec::new();
+        if clipped_ratio > 0.001 {
+            warnings.push("clipping");
+        }
+        if self.samples > 0 && Self::dbfs(rms) < -45.0 {
+            warnings.push("low_input_level");
+        }
+        // Only meaningful when genuinely quiet windows exist: with continuous
+        // speech the lowest-percentile window is still speech, not noise.
+        let quiet_windows_exist = noise_floor < rms * 0.5;
+        if Self::dbfs(noise_floor) > -35.0 && self.window_rms.len() > 10 && quiet_windows_exist {
+            warnings.push("high_noise_floor");
+        }
+        (
+            Self::dbfs(rms),
+            Self::dbfs(self.peak as f64),
+            clipped_ratio,
+            Self::dbfs(noise_floor),
+            warnings,
+        )
+    }
+}
+
 fn probe_typed_stream<T: SizedSample>(
     device: &cpal::Device,
     input: bool,
@@ -135,15 +226,25 @@ fn build_input<T: SizedSample>(
     config: &cpal::StreamConfig,
     mut producer: rtrb::Producer<f32>,
     dropped: Arc<AtomicU64>,
+    stream_errors: Arc<AtomicU64>,
+    callback_stats: InputCallbackStats,
 ) -> Result<cpal::Stream>
 where
     f32: FromSample<T>,
 {
     let channels = config.channels as usize;
     let mut mono = [0.0f32; 2048];
+    let mut detector = ClippingDetector::new(channels);
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _| {
+            let clipped_local = detector.observe(data, channels);
+            callback_stats
+                .total
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
+            callback_stats
+                .clipped
+                .fetch_add(clipped_local, Ordering::Relaxed);
             for block in data.chunks(channels * mono.len()) {
                 let mut count = 0usize;
                 for frame in block.chunks_exact(channels) {
@@ -161,7 +262,10 @@ where
                 }
             }
         },
-        move |error| eprintln!("input stream error: {error}"),
+        move |error| {
+            stream_errors.fetch_add(1, Ordering::Relaxed);
+            eprintln!("input stream error: {error}");
+        },
         None,
     )?)
 }
@@ -189,6 +293,77 @@ impl OutputStats {
     }
 }
 
+/// Per-channel plateau/full-scale clipping detector. State persists across
+/// callbacks so plateaus spanning input buffers are not split, and channels
+/// are tracked independently so interleaving cannot break flat runs.
+struct ClippingDetector {
+    prev: Vec<f32>,
+    runs: Vec<u32>,
+}
+
+impl ClippingDetector {
+    fn new(channels: usize) -> Self {
+        Self {
+            prev: vec![0.0; channels],
+            runs: vec![0; channels],
+        }
+    }
+
+    /// Observe one interleaved buffer; returns the number of clipped samples.
+    fn observe<T: SizedSample>(&mut self, data: &[T], channels: usize) -> u64
+    where
+        f32: FromSample<T>,
+    {
+        let mut clipped = 0u64;
+        for frame in data.chunks_exact(channels) {
+            for (channel, sample) in frame.iter().enumerate() {
+                let value = f32::from_sample(*sample);
+                let magnitude = value.abs();
+                // Two clipping signatures, counted disjointly: brief spikes
+                // reaching full scale are counted individually, while
+                // attenuated clipping appears as sustained flat plateaus at a
+                // hot level. Saturated samples reset plateau runs, so a sample
+                // can never be counted by both rules.
+                if magnitude >= 0.999 {
+                    clipped += 1;
+                    self.runs[channel] = 0;
+                } else {
+                    let flat = (value - self.prev[channel]).abs() < 1e-4 && magnitude > 0.4;
+                    if flat {
+                        self.runs[channel] += 1;
+                        if self.runs[channel] == 3 {
+                            // Plateau confirmed: three matching transitions span
+                            // four samples, none previously counted.
+                            clipped += 4;
+                        } else if self.runs[channel] > 3 {
+                            clipped += 1;
+                        }
+                    } else {
+                        self.runs[channel] = 0;
+                    }
+                }
+                self.prev[channel] = value;
+            }
+        }
+        clipped
+    }
+}
+
+#[derive(Clone)]
+struct InputCallbackStats {
+    total: Arc<AtomicU64>,
+    clipped: Arc<AtomicU64>,
+}
+
+impl InputCallbackStats {
+    fn new() -> Self {
+        Self {
+            total: Arc::new(AtomicU64::new(0)),
+            clipped: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
 fn build_output<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -196,6 +371,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
     stats: OutputStats,
     output_started: Arc<AtomicBool>,
     prefill: usize,
+    stream_errors: Arc<AtomicU64>,
 ) -> Result<cpal::Stream> {
     let channels = config.channels as usize;
     Ok(device.build_output_stream(
@@ -259,7 +435,10 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                 }
             }
         },
-        move |error| eprintln!("output stream error: {error}"),
+        move |error| {
+            stream_errors.fetch_add(1, Ordering::Relaxed);
+            eprintln!("output stream error: {error}");
+        },
         None,
     )?)
 }
@@ -454,6 +633,7 @@ fn main() -> Result<()> {
         let mut queue_sum = 0u64;
         let mut queue_min = usize::MAX;
         let mut queue_max = 0usize;
+        let mut input_quality = InputQuality::new();
         let input_read_chunk = (input_rate as usize * frame_ms / 1000).max(1);
         let max_input_backlog = input_rate as usize
             * std::env::var("INPUT_BACKLOG_MS")
@@ -499,6 +679,7 @@ fn main() -> Result<()> {
 
             while frame_input.len() >= frame {
                 let input_frame: Vec<f32> = frame_input.drain(..frame).collect();
+                input_quality.observe(&input_frame);
                 let rendered = stream.push(&mut model, &input_frame, 100)?;
                 processed_samples += frame as u64;
                 rendered_output.clear();
@@ -529,28 +710,38 @@ fn main() -> Result<()> {
             queue_min,
             queue_max,
             drift.correction(),
+            input_quality,
         ))
     });
 
     let output_stats = OutputStats::new();
+    let input_callback_stats = InputCallbackStats::new();
+    let input_stream_errors = Arc::new(AtomicU64::new(0));
+    let output_stream_errors = Arc::new(AtomicU64::new(0));
     let input_stream = match input_format {
         SampleFormat::F32 => build_input::<f32>(
             &input_device,
             &input_config,
             input_tx,
             input_dropped.clone(),
+            input_stream_errors.clone(),
+            input_callback_stats.clone(),
         )?,
         SampleFormat::I16 => build_input::<i16>(
             &input_device,
             &input_config,
             input_tx,
             input_dropped.clone(),
+            input_stream_errors.clone(),
+            input_callback_stats.clone(),
         )?,
         SampleFormat::U16 => build_input::<u16>(
             &input_device,
             &input_config,
             input_tx,
             input_dropped.clone(),
+            input_stream_errors.clone(),
+            input_callback_stats.clone(),
         )?,
         format => return Err(anyhow!("unsupported input format {format:?}")),
     };
@@ -562,6 +753,7 @@ fn main() -> Result<()> {
             output_stats.clone(),
             output_started.clone(),
             prefill,
+            output_stream_errors.clone(),
         )?,
         SampleFormat::I16 => build_output::<i16>(
             &output_device,
@@ -570,6 +762,7 @@ fn main() -> Result<()> {
             output_stats.clone(),
             output_started.clone(),
             prefill,
+            output_stream_errors.clone(),
         )?,
         SampleFormat::U16 => build_output::<u16>(
             &output_device,
@@ -578,6 +771,7 @@ fn main() -> Result<()> {
             output_stats.clone(),
             output_started.clone(),
             prefill,
+            output_stream_errors.clone(),
         )?,
         format => return Err(anyhow!("unsupported output format {format:?}")),
     };
@@ -598,6 +792,7 @@ fn main() -> Result<()> {
         queue_min,
         queue_max,
         final_correction_ppm,
+        input_quality,
     ) = worker.join().map_err(|_| anyhow!("worker panicked"))??;
     let summary = stream.stats().summary();
     println!(
@@ -631,6 +826,34 @@ fn main() -> Result<()> {
         );
         println!("drift_correction_ppm={final_correction_ppm:.1}");
     }
+    let input_errors = input_stream_errors.load(Ordering::Relaxed);
+    let output_errors = output_stream_errors.load(Ordering::Relaxed);
+    println!(
+        "input_stream_errors={} output_stream_errors={} device_state={}",
+        input_errors,
+        output_errors,
+        if input_errors + output_errors > 0 {
+            "degraded"
+        } else {
+            "active"
+        }
+    );
+    let (input_rms_dbfs, input_peak_dbfs, clipped_ratio, noise_floor_dbfs, warnings) =
+        input_quality.report(
+            input_callback_stats.total.load(Ordering::Relaxed),
+            input_callback_stats.clipped.load(Ordering::Relaxed),
+        );
+    println!(
+        "input_rms_dbfs={input_rms_dbfs:.1} input_peak_dbfs={input_peak_dbfs:.1} input_clipped_ratio={clipped_ratio:.5} noise_floor_dbfs={noise_floor_dbfs:.1}"
+    );
+    println!(
+        "input_warnings={}",
+        if warnings.is_empty() {
+            "none".to_string()
+        } else {
+            warnings.join(",")
+        }
+    );
     println!(
         "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
         summary.inference_runs,

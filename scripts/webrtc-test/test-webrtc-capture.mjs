@@ -10,6 +10,9 @@ const durationMs = Number(process.argv[2] || 8000);
 const outputPath = process.argv[3] || "webrtc_capture.webm";
 const port = 18743;
 
+import { randomBytes } from "node:crypto";
+const uploadToken = randomBytes(16).toString("hex");
+
 const page = `<!doctype html>
 <html><body><script>
 (async () => {
@@ -21,7 +24,7 @@ const page = `<!doctype html>
   recorder.ondataavailable = (event) => chunks.push(event.data);
   recorder.onstop = async () => {
     const blob = new Blob(chunks, { type: recorder.mimeType });
-    await fetch("/upload", { method: "POST", body: blob });
+    await fetch("/upload?token=${uploadToken}", { method: "POST", body: blob });
     document.title = "done";
   };
   recorder.start();
@@ -43,7 +46,7 @@ const server = http.createServer((request, response) => {
     response.end(page);
     return;
   }
-  if (request.url === "/upload") {
+  if (request.url === `/upload?token=${uploadToken}`) {
     const chunks = [];
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
@@ -63,7 +66,7 @@ const server = http.createServer((request, response) => {
   response.end();
 });
 
-await new Promise((resolve) => server.listen(port, resolve));
+await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
 
 import { execSync } from "node:child_process";
 

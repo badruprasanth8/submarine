@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 env:
-  ORT_VERSION: "1.22.0"
+  ORT_VERSION: "1.32.0"
 
 jobs:
   package:
@@ -21,31 +21,31 @@ jobs:
         include:
           - os: ubuntu-22.04
             artifact: submarine-linux-x64.tar.gz
-            ort_asset: onnxruntime-linux-x64-1.22.0.tgz
+            ort_asset: onnxruntime-linux-x64-1.32.0.tgz
             ort_lib: libonnxruntime.so
-            ort_lib_versioned: libonnxruntime.so.1.22.0
+            ort_lib_versioned: libonnxruntime.so.1.32.0
             binary_suffix: ""
           - os: windows-latest
             artifact: submarine-windows-x64.zip
-            ort_asset: onnxruntime-win-x64-1.22.0.zip
+            ort_asset: onnxruntime-win-x64-1.32.0.zip
             ort_lib: onnxruntime.dll
             ort_lib_versioned: onnxruntime.dll
             binary_suffix: ".exe"
           - os: macos-latest
             artifact: submarine-macos-arm64.tar.gz
-            ort_asset: onnxruntime-osx-arm64-1.22.0.tgz
+            ort_asset: onnxruntime-osx-arm64-1.32.0.tgz
             ort_lib: libonnxruntime.dylib
-            ort_lib_versioned: libonnxruntime.1.22.0.dylib
+            ort_lib_versioned: libonnxruntime.1.32.0.dylib
             binary_suffix: ""
           - os: ubuntu-24.04-arm
             artifact: submarine-linux-arm64.tar.gz
-            ort_asset: onnxruntime-linux-aarch64-1.22.0.tgz
+            ort_asset: onnxruntime-linux-aarch64-1.32.0.tgz
             ort_lib: libonnxruntime.so
-            ort_lib_versioned: libonnxruntime.so.1.22.0
+            ort_lib_versioned: libonnxruntime.so.1.32.0
             binary_suffix: ""
           - os: windows-11-arm
             artifact: submarine-windows-arm64.zip
-            ort_asset: onnxruntime-win-arm64-1.22.0.zip
+            ort_asset: onnxruntime-win-arm64-1.32.0.zip
             ort_lib: onnxruntime.dll
             ort_lib_versioned: onnxruntime.dll
             binary_suffix: ".exe"

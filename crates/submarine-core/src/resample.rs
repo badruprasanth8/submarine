@@ -41,7 +41,7 @@ impl StreamingLinearResampler {
     /// Positive correction consumes input faster and therefore produces fewer
     /// output samples; negative correction does the opposite.
     pub fn set_correction_ppm(&mut self, ppm: f64) {
-        self.correction_ppm = ppm.clamp(-1000.0, 1000.0);
+        self.correction_ppm = ppm.clamp(-5000.0, 5000.0);
     }
 
     pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) {
@@ -124,7 +124,7 @@ impl FixedOutputSincResampler {
     /// Positive correction consumes input faster and therefore produces fewer
     /// output samples; negative correction does the opposite.
     pub fn set_correction_ppm(&mut self, ppm: f64) {
-        let ppm = ppm.clamp(-1000.0, 1000.0);
+        let ppm = ppm.clamp(-5000.0, 5000.0);
         if (ppm - self.correction_ppm).abs() < 0.01 {
             return;
         }
@@ -196,7 +196,7 @@ impl FixedInputSincResampler {
     /// Positive correction consumes input faster and therefore produces fewer
     /// output samples; negative correction does the opposite.
     pub fn set_correction_ppm(&mut self, ppm: f64) {
-        let ppm = ppm.clamp(-1000.0, 1000.0);
+        let ppm = ppm.clamp(-5000.0, 5000.0);
         if (ppm - self.correction_ppm).abs() < 0.01 {
             return;
         }

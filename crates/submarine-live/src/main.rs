@@ -34,7 +34,7 @@ impl QueueDrift {
         let error = queued as f64 / output_rate as f64 - self.target_seconds;
         let alpha = elapsed_seconds / (2.0 + elapsed_seconds);
         self.filtered_error += alpha * (error - self.filtered_error);
-        let desired = (self.filtered_error * 20_000.0).clamp(-500.0, 500.0);
+        let desired = (self.filtered_error * 20_000.0).clamp(-2000.0, 2000.0);
         let limit = (100.0 * elapsed_seconds).max(0.1);
         self.correction_ppm += (desired - self.correction_ppm).clamp(-limit, limit);
         self.correction_ppm
@@ -161,6 +161,7 @@ where
 #[derive(Clone)]
 struct OutputStats {
     underruns: Arc<AtomicU64>,
+    stale_drops: Arc<AtomicU64>,
     callback_frames: Arc<AtomicU64>,
     first_underrun_frame: Arc<AtomicU64>,
     last_underrun_frame: Arc<AtomicU64>,
@@ -170,6 +171,7 @@ impl OutputStats {
     fn new() -> Self {
         Self {
             underruns: Arc::new(AtomicU64::new(0)),
+            stale_drops: Arc::new(AtomicU64::new(0)),
             callback_frames: Arc::new(AtomicU64::new(0)),
             first_underrun_frame: Arc::new(AtomicU64::new(u64::MAX)),
             last_underrun_frame: Arc::new(AtomicU64::new(0)),
@@ -202,6 +204,21 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     }
                     return;
                 }
+            }
+            let max_queued = prefill.saturating_mul(3);
+            let mut stale = consumer.slots().saturating_sub(max_queued);
+            while stale > 0 {
+                let count = stale.min(4096);
+                let Ok(chunk) = consumer.read_chunk(count) else {
+                    break;
+                };
+                let (first, second) = chunk.as_slices();
+                let dropped = first.len() + second.len();
+                chunk.commit_all();
+                stats
+                    .stale_drops
+                    .fetch_add(dropped as u64, Ordering::Relaxed);
+                stale = stale.saturating_sub(dropped);
             }
             for frame in data.chunks_mut(channels) {
                 let frame_number = stats.callback_frames.fetch_add(1, Ordering::Relaxed) + 1;
@@ -545,9 +562,10 @@ fn main() -> Result<()> {
         processed_samples as f32 / SAMPLE_RATE as f32
     );
     println!(
-        "input_dropped={} output_dropped={} output_underruns={} output_callbacks={}",
+        "input_dropped={} output_dropped={} stale_output_dropped={} output_underruns={} output_callbacks={}",
         input_dropped.load(Ordering::Relaxed),
         output_dropped,
+        output_stats.stale_drops.load(Ordering::Relaxed),
         output_stats.underruns.load(Ordering::Relaxed),
         output_stats.callback_frames.load(Ordering::Relaxed)
     );

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/submarine-bench"]
+members = ["crates/submarine-bench", "crates/submarine-core"]
 resolver = "3"
 
 [workspace.package]

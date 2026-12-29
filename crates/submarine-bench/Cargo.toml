@@ -8,6 +8,4 @@ description = "Portable real-time voice-isolation CPU benchmark"
 
 [dependencies]
 anyhow = "1"
-hound = "3.5"
-ndarray = "0.17"
-ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
+submarine-core = { path = "../submarine-core" }

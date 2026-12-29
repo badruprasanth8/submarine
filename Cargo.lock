@@ -145,6 +145,14 @@ name = "submarine-bench"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "submarine-core",
+]
+
+[[package]]
+name = "submarine-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "hound",
  "ndarray",
  "ort",

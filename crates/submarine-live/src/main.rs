@@ -719,6 +719,7 @@ fn main() -> Result<()> {
     let worker_stop = stop.clone();
     let worker_input_dropped = input_dropped.clone();
     let mut gain = OutputGain::new();
+    let mut enrich = submarine_core::enrich::EnrichmentChain::from_environment();
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut streams = streams;
@@ -820,8 +821,14 @@ fn main() -> Result<()> {
                         }
                     }
                 }
-                let rendered = rendered.unwrap_or_default();
+                let mut rendered = rendered.unwrap_or_default();
                 processed_samples += frame as u64;
+                // Enrichment runs at the model's native 16 kHz before the
+                // output resample because the chain coefficients assume that
+                // rate. Passthrough keeps raw mic audio untouched by design.
+                if !streams.is_empty() {
+                    enrich.process(&mut rendered);
+                }
                 rendered_output.clear();
                 output_resampler.process(&rendered, &mut rendered_output)?;
                 gain.apply(&mut rendered_output);

@@ -234,36 +234,11 @@ where
 {
     let channels = config.channels as usize;
     let mut mono = [0.0f32; 2048];
+    let mut detector = ClippingDetector::new(channels);
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _| {
-            // Full-scale samples are digital clipping. Attenuated upstream
-            // clipping instead appears as a flat plateau near the top of the
-            // observed range, so count sustained near-identical hot runs too.
-            let mut clipped_local = 0u64;
-            let mut prev1 = 0.0f32;
-            let mut prev2 = 0.0f32;
-            let mut plateau = 0u32;
-            for sample in data.iter() {
-                let value = f32::from_sample(*sample);
-                let magnitude = value.abs();
-                if magnitude >= 0.999 {
-                    clipped_local += 1;
-                    plateau = 0;
-                } else {
-                    let flat = (value - prev1).abs() < 1e-4 && (prev1 - prev2).abs() < 1e-4;
-                    if flat && magnitude > 0.4 {
-                        plateau += 1;
-                        if plateau >= 3 {
-                            clipped_local += 1;
-                        }
-                    } else {
-                        plateau = 0;
-                    }
-                }
-                prev2 = prev1;
-                prev1 = value;
-            }
+            let clipped_local = detector.observe(data, channels);
             callback_stats
                 .total
                 .fetch_add(data.len() as u64, Ordering::Relaxed);
@@ -315,6 +290,61 @@ impl OutputStats {
             first_underrun_frame: Arc::new(AtomicU64::new(u64::MAX)),
             last_underrun_frame: Arc::new(AtomicU64::new(0)),
         }
+    }
+}
+
+/// Per-channel plateau/full-scale clipping detector. State persists across
+/// callbacks so plateaus spanning input buffers are not split, and channels
+/// are tracked independently so interleaving cannot break flat runs.
+struct ClippingDetector {
+    prev1: Vec<f32>,
+    prev2: Vec<f32>,
+    runs: Vec<u32>,
+}
+
+impl ClippingDetector {
+    fn new(channels: usize) -> Self {
+        Self {
+            prev1: vec![0.0; channels],
+            prev2: vec![0.0; channels],
+            runs: vec![0; channels],
+        }
+    }
+
+    /// Observe one interleaved buffer; returns the number of clipped samples.
+    fn observe<T: SizedSample>(&mut self, data: &[T], channels: usize) -> u64
+    where
+        f32: FromSample<T>,
+    {
+        let mut clipped = 0u64;
+        for frame in data.chunks_exact(channels) {
+            for (channel, sample) in frame.iter().enumerate() {
+                let value = f32::from_sample(*sample);
+                let magnitude = value.abs();
+                if magnitude >= 0.999 {
+                    clipped += 1;
+                    self.runs[channel] = 0;
+                } else {
+                    let flat = (value - self.prev1[channel]).abs() < 1e-4
+                        && (self.prev1[channel] - self.prev2[channel]).abs() < 1e-4;
+                    if flat && magnitude > 0.4 {
+                        self.runs[channel] += 1;
+                        if self.runs[channel] == 3 {
+                            // Count the whole confirmed plateau, including the
+                            // samples that established it.
+                            clipped += 5;
+                        } else if self.runs[channel] > 3 {
+                            clipped += 1;
+                        }
+                    } else {
+                        self.runs[channel] = 0;
+                    }
+                }
+                self.prev2[channel] = self.prev1[channel];
+                self.prev1[channel] = value;
+            }
+        }
+        clipped
     }
 }
 

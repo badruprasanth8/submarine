@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    IsolationStream, SAMPLE_RATE, StreamingLinearResampler, VoxLock, detect_hardware,
+    FixedOutputSincResampler, IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware,
     fit_enrollment_sample, read_wav, recommend_runtime_plan, resolve_available_chunk_file,
 };
 
@@ -373,9 +373,12 @@ fn main() -> Result<()> {
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut stream = stream;
-        let mut input_resampler = StreamingLinearResampler::new(input_rate, SAMPLE_RATE as u32);
-        let mut output_resampler = StreamingLinearResampler::new(SAMPLE_RATE as u32, output_rate);
         let frame = SAMPLE_RATE * frame_ms / 1000;
+        let mut input_resampler =
+            FixedOutputSincResampler::new(input_rate, SAMPLE_RATE as u32, frame)?;
+        let output_frame = output_rate as usize * frame_ms / 1000;
+        let mut output_resampler =
+            FixedOutputSincResampler::new(SAMPLE_RATE as u32, output_rate, output_frame)?;
         let mut drift = QueueDrift::new(
             prefill + output_rate as usize * frame_ms / 2000,
             output_rate,
@@ -410,7 +413,7 @@ fn main() -> Result<()> {
             chunk.commit_all();
 
             converted.clear();
-            input_resampler.process(&input_scratch, &mut converted);
+            input_resampler.process(&input_scratch, &mut converted)?;
             frame_input.extend_from_slice(&converted);
 
             while frame_input.len() >= frame {
@@ -418,7 +421,7 @@ fn main() -> Result<()> {
                 let rendered = stream.push(&mut model, &input_frame, 100)?;
                 processed_samples += frame as u64;
                 rendered_output.clear();
-                output_resampler.process(&rendered, &mut rendered_output);
+                output_resampler.process(&rendered, &mut rendered_output)?;
                 output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
                 if !rendered_output.is_empty() {
                     worker_output_started.store(true, Ordering::Release);

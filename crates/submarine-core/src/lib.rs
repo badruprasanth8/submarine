@@ -14,6 +14,6 @@ pub use acceleration::{
     RuntimePlan, RuntimeTier, recommend_runtime_plan, resolve_available_chunk_file,
 };
 pub use hardware::{HardwareInfo, detect_hardware};
-pub use resample::StreamingLinearResampler;
+pub use resample::{FixedInputSincResampler, FixedOutputSincResampler, StreamingLinearResampler};
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};
 pub use wav::{ENROLLMENT_SAMPLES, fit_enrollment_sample, read_wav, write_wav};

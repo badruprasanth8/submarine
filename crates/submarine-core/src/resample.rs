@@ -1,3 +1,8 @@
+use anyhow::{Result, anyhow};
+use rubato::audioadapter_buffers::direct::InterleavedSlice;
+use rubato::{
+    Adjustable, Async, FixedAsync, Resampler, SincInterpolationParameters, WindowFunction,
+};
 use std::collections::VecDeque;
 
 /// Continuous streaming linear resampler.
@@ -75,6 +80,170 @@ impl StreamingLinearResampler {
     }
 }
 
+fn sinc_parameters() -> SincInterpolationParameters {
+    SincInterpolationParameters::new(64, WindowFunction::BlackmanHarris2)
+}
+
+/// Streaming resampler that accepts variable-size input chunks and produces
+/// fixed-size output frames internally. Used for device-input conversion.
+pub struct FixedOutputSincResampler {
+    resampler: Option<Async<f32>>,
+    base_ratio: f64,
+    correction_ppm: f64,
+    pending: Vec<f32>,
+    input_scratch: Vec<f32>,
+    output_scratch: Vec<f32>,
+}
+
+impl FixedOutputSincResampler {
+    pub fn new(input_rate: u32, output_rate: u32, output_chunk: usize) -> Result<Self> {
+        let base_ratio = output_rate as f64 / input_rate as f64;
+        if input_rate == output_rate {
+            return Ok(Self {
+                resampler: None,
+                base_ratio,
+                correction_ppm: 0.0,
+                pending: Vec::new(),
+                input_scratch: Vec::new(),
+                output_scratch: Vec::new(),
+            });
+        }
+        let resampler = Async::<f32>::new_sinc(
+            base_ratio,
+            1.02,
+            &sinc_parameters(),
+            output_chunk,
+            1,
+            FixedAsync::Output,
+        )?;
+        let output_scratch = vec![0.0; resampler.output_frames_max()];
+        Ok(Self {
+            resampler: Some(resampler),
+            base_ratio,
+            correction_ppm: 0.0,
+            pending: Vec::new(),
+            input_scratch: Vec::new(),
+            output_scratch,
+        })
+    }
+
+    /// Positive correction consumes input faster and therefore produces fewer
+    /// output samples; negative correction does the opposite.
+    pub fn set_correction_ppm(&mut self, ppm: f64) {
+        let ppm = ppm.clamp(-1000.0, 1000.0);
+        if (ppm - self.correction_ppm).abs() < 0.01 {
+            return;
+        }
+        self.correction_ppm = ppm;
+        if let Some(resampler) = self.resampler.as_mut() {
+            let ratio = self.base_ratio * (1.0 - ppm * 1e-6);
+            let _ = resampler.set_resample_ratio(ratio, true);
+        }
+    }
+
+    pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) -> Result<()> {
+        let Some(resampler) = self.resampler.as_mut() else {
+            output.extend_from_slice(input);
+            return Ok(());
+        };
+        self.pending.extend_from_slice(input);
+        while self.pending.len() >= resampler.input_frames_next() {
+            let needed = resampler.input_frames_next();
+            self.input_scratch.clear();
+            self.input_scratch.extend(self.pending.drain(..needed));
+            let out_frames = resampler.output_frames_max();
+            if self.output_scratch.len() < out_frames {
+                self.output_scratch.resize(out_frames, 0.0);
+            }
+            let input_adapter = InterleavedSlice::new(&self.input_scratch, 1, needed)?;
+            let mut output_adapter =
+                InterleavedSlice::new_mut(&mut self.output_scratch, 1, out_frames)?;
+            let (_, written) =
+                resampler.process_into_buffer(&input_adapter, &mut output_adapter, None)?;
+            output.extend_from_slice(&self.output_scratch[..written]);
+        }
+        Ok(())
+    }
+}
+
+/// Streaming resampler that accepts fixed-size input frames and produces a
+/// variable number of output frames. Used for model-output conversion and
+/// clock-drift correction.
+pub struct FixedInputSincResampler {
+    resampler: Option<Async<f32>>,
+    base_ratio: f64,
+    correction_ppm: f64,
+    output_scratch: Vec<f32>,
+}
+
+impl FixedInputSincResampler {
+    pub fn new(input_rate: u32, output_rate: u32, input_chunk: usize) -> Result<Self> {
+        let base_ratio = output_rate as f64 / input_rate as f64;
+        if input_rate == output_rate {
+            return Ok(Self {
+                resampler: None,
+                base_ratio,
+                correction_ppm: 0.0,
+                output_scratch: Vec::new(),
+            });
+        }
+        let resampler = Async::<f32>::new_sinc(
+            base_ratio,
+            1.02,
+            &sinc_parameters(),
+            input_chunk,
+            1,
+            FixedAsync::Input,
+        )?;
+        let output_scratch = vec![0.0; resampler.output_frames_max()];
+        Ok(Self {
+            resampler: Some(resampler),
+            base_ratio,
+            correction_ppm: 0.0,
+            output_scratch,
+        })
+    }
+
+    /// Positive correction consumes input faster and therefore produces fewer
+    /// output samples; negative correction does the opposite.
+    pub fn set_correction_ppm(&mut self, ppm: f64) {
+        let ppm = ppm.clamp(-1000.0, 1000.0);
+        if (ppm - self.correction_ppm).abs() < 0.01 {
+            return;
+        }
+        self.correction_ppm = ppm;
+        if let Some(resampler) = self.resampler.as_mut() {
+            let ratio = self.base_ratio * (1.0 - ppm * 1e-6);
+            let _ = resampler.set_resample_ratio(ratio, true);
+        }
+    }
+
+    pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) -> Result<()> {
+        let Some(resampler) = self.resampler.as_mut() else {
+            output.extend_from_slice(input);
+            return Ok(());
+        };
+        let needed = resampler.input_frames_next();
+        if input.len() != needed {
+            return Err(anyhow!(
+                "fixed-input resampler expected {needed} samples, got {}",
+                input.len()
+            ));
+        }
+        let out_frames = resampler.output_frames_max();
+        if self.output_scratch.len() < out_frames {
+            self.output_scratch.resize(out_frames, 0.0);
+        }
+        let input_adapter = InterleavedSlice::new(input, 1, needed)?;
+        let mut output_adapter =
+            InterleavedSlice::new_mut(&mut self.output_scratch, 1, out_frames)?;
+        let (_, written) =
+            resampler.process_into_buffer(&input_adapter, &mut output_adapter, None)?;
+        output.extend_from_slice(&self.output_scratch[..written]);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +277,52 @@ mod tests {
         let mut output = Vec::new();
         resampler.process(&input, &mut output);
         assert!(output.len() > 300);
+    }
+
+    #[test]
+    fn sinc_output_resampler_preserves_stream_rate() {
+        let mut resampler = FixedInputSincResampler::new(16_000, 48_000, 320).unwrap();
+        let input = vec![0.25f32; 320];
+        let mut output = Vec::new();
+        for _ in 0..20 {
+            resampler.process(&input, &mut output).unwrap();
+        }
+        let error = (output.len() as isize - 20 * 960).abs();
+        assert!(error <= 20, "len={}", output.len());
+    }
+
+    #[test]
+    fn sinc_input_resampler_preserves_stream_rate() {
+        let mut resampler = FixedOutputSincResampler::new(48_000, 16_000, 320).unwrap();
+        let input = vec![0.25f32; 960];
+        let mut output = Vec::new();
+        for _ in 0..20 {
+            resampler.process(&input, &mut output).unwrap();
+        }
+        assert!(
+            output.len() >= 19 * 320 && output.len() <= 20 * 320,
+            "len={}",
+            output.len()
+        );
+    }
+
+    #[test]
+    fn sinc_correction_changes_output_rate_in_expected_direction() {
+        let input = vec![0.25f32; 320];
+        let mut neutral = FixedInputSincResampler::new(16_000, 48_000, 320).unwrap();
+        let mut faster = FixedInputSincResampler::new(16_000, 48_000, 320).unwrap();
+        let mut slower = FixedInputSincResampler::new(16_000, 48_000, 320).unwrap();
+        faster.set_correction_ppm(1000.0);
+        slower.set_correction_ppm(-1000.0);
+        let mut neutral_out = Vec::new();
+        let mut faster_out = Vec::new();
+        let mut slower_out = Vec::new();
+        for _ in 0..40 {
+            neutral.process(&input, &mut neutral_out).unwrap();
+            faster.process(&input, &mut faster_out).unwrap();
+            slower.process(&input, &mut slower_out).unwrap();
+        }
+        assert!(faster_out.len() < neutral_out.len());
+        assert!(slower_out.len() > neutral_out.len());
     }
 }

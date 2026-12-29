@@ -1,0 +1,112 @@
+// Records audio from the browser's default microphone through getUserMedia
+// and MediaRecorder, then uploads the WebM blob back to this script's HTTP
+// server. Used to validate that real WebRTC consumers (the same capture path
+// Zoom/Teams browsers use) can consume the Submarine virtual microphone.
+import http from "node:http";
+import fs from "node:fs";
+import { launch } from "puppeteer-core";
+
+const durationMs = Number(process.argv[2] || 8000);
+const outputPath = process.argv[3] || "webrtc_capture.webm";
+const port = 18743;
+
+const page = `<!doctype html>
+<html><body><script>
+(async () => {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  const recorder = new MediaRecorder(stream);
+  const chunks = [];
+  recorder.ondataavailable = (event) => chunks.push(event.data);
+  recorder.onstop = async () => {
+    const blob = new Blob(chunks, { type: recorder.mimeType });
+    await fetch("/upload", { method: "POST", body: blob });
+    document.title = "done";
+  };
+  recorder.start();
+  setTimeout(() => recorder.stop(), ${durationMs});
+})().catch((error) => {
+  fetch("/error?message=" + encodeURIComponent(String(error)));
+  document.title = "error";
+});
+</script></body></html>`;
+
+let resolveUpload;
+const uploaded = new Promise((resolve) => {
+  resolveUpload = resolve;
+});
+
+const server = http.createServer((request, response) => {
+  if (request.url === "/") {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(page);
+    return;
+  }
+  if (request.url === "/upload") {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      fs.writeFileSync(outputPath, Buffer.concat(chunks));
+      response.end("ok");
+      resolveUpload(true);
+    });
+    return;
+  }
+  if (request.url?.startsWith("/error")) {
+    console.error("browser capture error:", request.url);
+    response.end("error");
+    resolveUpload(false);
+    return;
+  }
+  response.writeHead(404);
+  response.end();
+});
+
+await new Promise((resolve) => server.listen(port, resolve));
+
+import { execSync } from "node:child_process";
+
+function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
+    try {
+      const found = execSync(`command -v ${name}`, { encoding: "utf8" }).trim();
+      if (found) return found;
+    } catch {}
+  }
+  return "/usr/bin/google-chrome";
+}
+const executablePath = findChrome();
+const browser = await launch({
+  executablePath,
+  headless: "new",
+  args: [
+    "--no-sandbox",
+    "--use-fake-ui-for-media-stream",
+    "--autoplay-policy=no-user-gesture-required",
+  ],
+});
+
+const timeout = setTimeout(() => {
+  console.error("timed out waiting for browser upload");
+  process.exit(1);
+}, durationMs + 30000);
+
+try {
+  const tab = await browser.newPage();
+  await tab.goto(`http://localhost:${port}/`);
+  const ok = await uploaded;
+  if (!ok) process.exit(1);
+} finally {
+  clearTimeout(timeout);
+  await browser.close();
+  server.close();
+}
+
+const size = fs.statSync(outputPath).size;
+console.log(`webrtc capture saved: ${outputPath} (${size} bytes)`);
+if (size < 1000) {
+  console.error("capture is suspiciously small");
+  process.exit(1);
+}

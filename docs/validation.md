@@ -119,3 +119,15 @@ Gate result: **in progress by design**, not yet auditable because the production
 ## Acceptance principle
 
 A feature is not “done” because it runs once. It is done when quality, latency, resource use, and failure behavior are measured and documented.
+
+## Browser WebRTC end-to-end validation
+
+`scripts/test-webrtc-live.sh` validates the same capture path browser-based
+Zoom and Teams use: it plays the input mixture through the live pipeline while
+a headless Chrome page records the `clearvoice_microphone` virtual source with
+`getUserMedia` + `MediaRecorder` (browser processing constraints disabled).
+`scripts/check-webrtc-capture.py` then requires sufficient capture duration,
+non-silent audio, and envelope correlation with the input mixture, so the run
+fails if the browser captured silence or the wrong device. This proves WebRTC
+consumers can use the virtual microphone; it does not yet validate the actual
+Zoom/Teams desktop clients.

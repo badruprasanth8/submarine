@@ -107,6 +107,31 @@ jobs:
             --min-envelope-score 0.5 \
             --max-inference-p95-ms 20
 
+
+      - name: Install browser test dependencies
+        run: npm --prefix scripts/webrtc-test ci --no-audit --no-fund
+
+      - name: Run browser WebRTC end-to-end validation
+        run: |
+          mkdir -p validation-artifacts
+          set +e
+          ./scripts/test-webrtc-live.sh \
+            validation-audio/target_enroll.wav \
+            validation-audio/input_mixture.wav \
+            10 \
+            validation-artifacts/webrtc_capture.webm 2>&1 | tee validation-artifacts/webrtc_stdout.log
+          status=${PIPESTATUS[0]}
+          set -e
+          cp webrtc_live_test.log validation-artifacts/ 2>/dev/null || true
+          if ((status != 0)); then
+            echo "browser WebRTC validation failed with status $status" >&2
+            exit "$status"
+          fi
+          python3 scripts/check-webrtc-capture.py \
+            --webm validation-artifacts/webrtc_capture.webm \
+            --input-wav validation-audio/input_mixture.wav \
+            --json-out validation-artifacts/webrtc-metrics.json
+
       - name: Run benchmark matrix
         run: |
           ./scripts/benchmark-matrix.sh \

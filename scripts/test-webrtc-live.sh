@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# End-to-end browser validation: plays the input mixture through the test
+# pipeline (fake_mic_feed -> submarine-live -> clearvoice_microphone) while a
+# headless Chrome page captures the virtual microphone with getUserMedia, the
+# same capture path browser-based Zoom/Teams use.
+set -euo pipefail
+
+enrollment="${1:-target_enroll.wav}"
+input_wav="${2:-input_mixture.wav}"
+seconds="${3:-12}"
+output_webm="${4:-webrtc_capture.webm}"
+
+if [[ -z "${ORT_DYLIB_PATH:-}" ]]; then
+  echo "Set ORT_DYLIB_PATH to the ONNX Runtime shared library first" >&2
+  exit 2
+fi
+
+input_seconds="$(ffprobe -v error -show_entries format=duration \
+  -of default=noprint_wrappers=1:nokey=1 "$input_wav" | cut -d. -f1)"
+record_ms=$(( (input_seconds + 2) * 1000 ))
+
+cargo build --release -q -p submarine-live
+./scripts/setup-linux-virtual-mic.sh >/dev/null
+pactl set-default-source clearvoice_microphone
+
+silence_wav="$(mktemp --suffix=.wav)"
+trap 'rm -f "$silence_wav"' EXIT
+python3 - "$seconds" "$silence_wav" <<'PY'
+import sys
+import wave
+
+seconds = int(sys.argv[1]) + 4
+with wave.open(sys.argv[2], "wb") as wav:
+    wav.setnchannels(1)
+    wav.setsampwidth(2)
+    wav.setframerate(16_000)
+    wav.writeframes(b"\0\0" * 16_000 * seconds)
+PY
+
+env_args=()
+for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_BUFFER_MS OUTPUT_BUFFER_MS; do
+  if [[ -n "${!variable:-}" ]]; then
+    env_args+=("$variable=${!variable}")
+  fi
+done
+
+timeout "$((seconds + 4))s" parec --raw --format=s16le --rate=48000 --channels=1 \
+  -d clearvoice_microphone >/dev/null 2>/dev/null &
+clock_consumer_pid=$!
+
+env "${env_args[@]}" ./target/release/submarine-live "$enrollment" "$seconds" \
+  fake_mic_feed.monitor clearvoice_feed >webrtc_live_test.log 2>&1 &
+live_pid=$!
+PULSE_SINK=fake_mic_feed paplay "$silence_wav" >/dev/null 2>&1 &
+silence_pid=$!
+
+sleep 2
+node scripts/webrtc-test/test-webrtc-capture.mjs "$record_ms" "$output_webm" &
+browser_pid=$!
+
+sleep 1
+playback_status=0
+PULSE_SINK=fake_mic_feed timeout "$((input_seconds + 3))s" paplay "$input_wav" >/dev/null 2>&1 || playback_status=$?
+
+browser_status=0
+wait "$browser_pid" || browser_status=$?
+live_status=0
+wait "$live_pid" || live_status=$?
+kill "$clock_consumer_pid" "$silence_pid" 2>/dev/null || true
+wait "$clock_consumer_pid" 2>/dev/null || true
+wait "$silence_pid" 2>/dev/null || true
+
+if ((live_status != 0)); then
+  cat webrtc_live_test.log >&2
+  echo "submarine-live failed with status $live_status" >&2
+  exit "$live_status"
+fi
+if ((playback_status != 0)); then
+  echo "input playback failed or was truncated (status $playback_status)" >&2
+  exit 1
+fi
+if ((browser_status != 0)); then
+  echo "browser WebRTC capture failed (status $browser_status)" >&2
+  exit 1
+fi
+if [[ ! -s "$output_webm" ]]; then
+  echo "browser produced no recording" >&2
+  exit 1
+fi
+
+echo "WebRTC end-to-end capture completed"

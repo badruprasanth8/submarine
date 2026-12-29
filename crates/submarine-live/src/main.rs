@@ -385,7 +385,6 @@ fn main() -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let output_started = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
-    let worker_output_started = output_started.clone();
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut stream = stream;
@@ -409,6 +408,7 @@ fn main() -> Result<()> {
         let mut rendered_output = Vec::with_capacity(frame * 8);
         let mut processed_samples = 0u64;
         let mut output_dropped = 0u64;
+        let mut saw_rendered_output = false;
         let mut queue_observations = 0u64;
         let mut queue_sum = 0u64;
         let mut queue_min = usize::MAX;
@@ -443,11 +443,9 @@ fn main() -> Result<()> {
                 rendered_output.clear();
                 output_resampler.process(&rendered, &mut rendered_output)?;
                 output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
-                if !rendered_output.is_empty() {
-                    worker_output_started.store(true, Ordering::Release);
-                }
+                saw_rendered_output |= !rendered_output.is_empty();
                 let queued = output_capacity.saturating_sub(output_tx.slots());
-                if worker_output_started.load(Ordering::Acquire) {
+                if saw_rendered_output {
                     queue_observations += 1;
                     queue_sum += queued as u64;
                     queue_min = queue_min.min(queued);

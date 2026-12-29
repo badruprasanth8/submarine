@@ -270,6 +270,8 @@ struct SubmarineApp {
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     engine_input_dbfs: Option<f32>,
+    engine_output_dbfs: Option<f32>,
+    engine_output_meter_level: f32,
     /// Smoothed display value for the engine input meter.
     engine_meter_level: f32,
     devices: Vec<String>,
@@ -334,6 +336,8 @@ impl SubmarineApp {
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
             engine_input_dbfs: None,
+            engine_output_dbfs: None,
+            engine_output_meter_level: 0.0,
             engine_meter_level: 0.0,
             devices: enumerate_input_devices(),
             enrollment_status: if enrollment_path().exists() {
@@ -547,6 +551,8 @@ impl SubmarineApp {
         self.engine_mode = None;
         self.device_state = "stopped".to_string();
         self.engine_input_dbfs = None;
+        self.engine_output_dbfs = None;
+        self.engine_output_meter_level = 0.0;
         self.engine_meter_level = 0.0;
     }
 
@@ -702,6 +708,11 @@ impl SubmarineApp {
                         && let Some(number) = rest.split_whitespace().next()
                     {
                         self.engine_input_dbfs = number.parse::<f32>().ok();
+                    }
+                    if let Some(rest) = line.strip_prefix("output_rms_dbfs=")
+                        && let Some(number) = rest.split_whitespace().next()
+                    {
+                        self.engine_output_dbfs = number.parse::<f32>().ok();
                     }
                     self.engine_log.push(line);
                     if self.engine_log.len() > 200 {
@@ -1344,6 +1355,16 @@ impl eframe::App for SubmarineApp {
                             .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
                             .unwrap_or(0.0);
                         level_bar(ui, &mut self.engine_meter_level, level);
+                    });
+                    // Output is the proof the pipeline is rendering, not just
+                    // hearing: input can move while inference silently stalls.
+                    ui.horizontal(|ui| {
+                        ui.label("Output");
+                        let level = self
+                            .engine_output_dbfs
+                            .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+                            .unwrap_or(0.0);
+                        level_bar(ui, &mut self.engine_output_meter_level, level);
                     });
                     // Stats arrive about once a second; the decay animation
                     // between updates needs its own repaint clock.

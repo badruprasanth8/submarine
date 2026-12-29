@@ -136,6 +136,9 @@ jobs:
       - name: Run offline quality validation
         run: ./scripts/test-offline-quality.sh validation-audio validation-artifacts/offline-quality
 
+      - name: Run office-babble measurement gates
+        run: ./scripts/test-office-babble.sh validation-artifacts/office-babble
+
       - name: Run benchmark matrix
         run: |
           ./scripts/benchmark-matrix.sh \

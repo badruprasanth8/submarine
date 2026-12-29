@@ -1,0 +1,94 @@
+# Loud-office reality: babble and same-pitch interferers
+
+The scenario the product exists for is a loud office: multiple simultaneous
+conversations around you, at roughly the level of your own voice. This
+document records what the pipeline actually does there, measured, not
+aspirational — and what the measurements imply.
+
+## Why the original validation flattered the product
+
+The first quality gates (PR #32) used a male target against a female
+interferer. With pitches ~100 Hz apart, target-speaker extraction has a
+strong pitch cue and performs well: −41.8 dB interferer attenuation. In a
+real office, some surrounding talkers have pitches near yours — and pitch
+proximity turns out to dominate extraction quality.
+
+## Measurements
+
+Fixtures: OpenSpeechRecording US English speakers, target spk0010
+(median pitch ~211 Hz). Interferer-alone probes at fixed 0.06 RMS through
+the full pipeline; attenuation is output/input RMS ratio including the gain
+stage (negative = suppression).
+
+| interferer | median pitch | attenuation |
+|---|---|---|
+| spk0040 | 140 Hz | −20.4 dB |
+| spk0030 | 128 Hz | −21.7 dB |
+| spk0011 | 208 Hz | +6.5 dB (net zero — only the gain) |
+| spk0012 | 208 Hz | +6.5 dB |
+| spk0015 | 230 Hz | +5.9 dB |
+
+Interferers ~70–80 Hz below the target are suppressed ~20 dB. Interferers
+within ~20 Hz of the target pass essentially unattenuated. The mechanism is
+not level, not SNR, not masking — it is pitch distance.
+
+Multi-talker babble: 4 simultaneous talkers mixed at 0 dB SNR (as loud as
+the target voice) plus HVAC hum and keyboard clicks:
+
+| scenario | interferer attenuation | SI-SDR improvement |
+|---|---|---|
+| single cross-pitch interferer (original validation) | −41.8 dB | +10.2 dB |
+| 4-talker babble at 0 dB SNR | +3.8 dB (unsuppressed) | +2.6 dB |
+| babble at +6 dB SNR (target louder) | partially suppressed | +6-8 dB |
+
+Babble collapses isolation for the same reason: at any moment, some babble
+talker is spectrally near the target, and the model's confusion is
+multiplicative across talkers.
+
+## Negative result: spectral post-suppression cascade
+
+Hypothesis: the spectral noise suppressor (used in group-no-filter mode)
+cascaded after extraction could remove residual interferer energy. Measured
+with `SUBMARINE_POST_DENOISE=1` in the bench harness:
+
+| probe | extraction only | extraction + spectral cascade |
+|---|---|---|
+| same-pitch interferer | +6.5 dB | +6.4 dB |
+| low-pitch interferer | −20.4 dB | −21.1 dB |
+| 4-talker babble | +3.8 dB | +3.1 dB |
+
+Essentially no improvement. The reason is structural: a loud coherent
+interferer voice *is speech* — spectrally stationary speech energy in speech
+bands. The suppressor's noise-floor estimator correctly refuses to treat it
+as noise. Spectral subtraction cannot separate competing voices; that is
+exactly what the neural extractor is for. The cascade is not the answer and
+is not shipped in the engine; the bench flag remains for reproducibility.
+
+## Implications
+
+1. Product claims must be pitch-aware. "Removes background voices" is true
+   for cross-pitch talkers and false for same-pitch talkers today. Marketing
+   the −41.8 dB figure alone would be dishonest.
+2. Validation methodology: every extraction-quality change is now measured
+   against both a cross-pitch and a same-pitch interferer
+   (`scripts/test-office-babble.sh`), gated at the measured frontier floors
+   so regressions cannot hide.
+3. The improvement path is model-level: better embedding conditioning,
+   pitch-robust training data, or a stronger extraction model. This is a
+   research item — the current model (x7-longcall, chosen for its 2-5% CPU
+   footprint on a dual-core Athlon) is a deliberate size/quality tradeoff.
+4. A real-office beta metric worth collecting: user-perceived suppression in
+   actual offices, because even the 4-talker fixture is synthetic idealized
+   babble (no room reverb, no directional cues).
+
+## Regression floors (CI)
+
+Measured frontier values with margin, in `scripts/check-office-babble.py`:
+
+- same-pitch interferer attenuation must stay below +8 dB
+- low-pitch interferer attenuation must stay stronger than −15 dB
+- 4-talker babble attenuation must stay below +5 dB
+- target retention must stay above −10 dB
+
+These floors will be tightened as the model improves; a PR that improves the
+frontier should tighten the floor in the same PR.

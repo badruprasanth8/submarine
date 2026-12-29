@@ -35,11 +35,13 @@ target = female[8 * 16000 :]
 n = min(len(target), len(male))
 target, interferer = target[:n], male[:n]
 
-def scale(x, peak):
-    return x / max(np.abs(x).max(), 1e-9) * peak
+def scale_rms(x, rms):
+    current = np.sqrt(np.mean(x * x)) + 1e-9
+    return x * (rms / current)
 
-target_s = scale(target, 0.5)
-inter_s = scale(interferer, 0.5)
+# RMS-matched so neither talker is favored: equal-level competition.
+target_s = np.clip(scale_rms(target, 0.1), -1, 1)
+inter_s = np.clip(scale_rms(interferer, 0.1), -1, 1)
 rng = np.random.default_rng(7)
 noise = rng.normal(0, 0.02, n).astype(np.float32)
 mixture = np.clip(target_s + inter_s + noise, -1, 1)
@@ -60,8 +62,10 @@ save(f"{work}/input_mixture.wav", mixture)
 print(f"fixtures ready: {n / 16000:.1f}s mixture")
 PY
 
+cargo build --release -q -p submarine-bench
+
 for f in input_mixture target_only interferer_only noise_only; do
-  ./target/release/submarine-bench "$work/$f.wav" "$work/target_enroll.wav" "$work/enh_$f.wav" >/dev/null
+  ./target/release/submarine-bench "$work/$f.wav" "$work/target_enroll.wav" "$work/enh_$f.wav" 40 >/dev/null
 done
 
 python3 scripts/check-offline-quality.py \

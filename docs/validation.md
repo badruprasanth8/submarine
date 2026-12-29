@@ -164,16 +164,16 @@ requires OS-level device information and is tracked in that issue.
 ## Real-speech validation
 
 `scripts/test-real-speech.sh` downloads public-domain speech clips from the
-Open Speech Repository, builds an equal-level competing-speaker mixture (the
+Open Speech Repository, builds an RMS-equalized competing-speaker mixture (the
 hardest realistic case for a loud office), and runs the same offline quality
 gates as the synthetic fixtures. Reference measurement on this VM:
 
 | Metric | Real-speech result |
 |---|---|
-| SI-SDR improvement | +10.2 dB (2.17 -> 12.38) |
-| Interferer attenuation | -20.3 dB |
-| Noise attenuation | -20.5 dB |
-| Target retention | +6.6 dB |
+| SI-SDR improvement | +11.6 dB (-0.17 -> 11.45) |
+| Interferer attenuation | -25.0 dB |
+| Noise attenuation | -26.6 dB |
+| Target retention | +0.6 dB |
 
 Unlike the perfectly periodic synthetic fixtures, SI-SDR here is meaningful:
 +10 dB of improvement on real recorded speech with a same-level competing

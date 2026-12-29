@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 use submarine_core::{
     IsolationStream, SAMPLE_RATE, StreamingLinearResampler, VoxLock, detect_hardware,
-    fit_enrollment_sample, read_wav, recommend_runtime_plan,
+    fit_enrollment_sample, read_wav, recommend_runtime_plan, resolve_available_chunk_file,
 };
 
 struct QueueDrift {
@@ -274,7 +274,8 @@ fn main() -> Result<()> {
 
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
     let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
-    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| plan.chunk_file.to_string());
+    let chunk_file = std::env::var("CHUNK_FILE")
+        .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));
     let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
         .ok()
         .and_then(|s| s.parse().ok())

@@ -1,4 +1,5 @@
 use crate::hardware::HardwareInfo;
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeTier {
@@ -29,6 +30,20 @@ pub struct RuntimePlan {
 
 fn has_feature(hardware: &HardwareInfo, feature: &str) -> bool {
     hardware.features.iter().any(|present| present == feature)
+}
+
+/// Resolve an automatic model choice to a file that exists when possible.
+/// Explicit user/model overrides should bypass this helper.
+pub fn resolve_available_chunk_file(model_dir: &Path, preferred: &str) -> String {
+    if model_dir.join(preferred).exists() {
+        return preferred.to_string();
+    }
+    for fallback in ["chunk_q8_mlp.ort", "chunk_int8.ort"] {
+        if fallback != preferred && model_dir.join(fallback).exists() {
+            return fallback.to_string();
+        }
+    }
+    preferred.to_string()
 }
 
 /// CPU-first runtime recommendation.
@@ -138,6 +153,26 @@ mod tests {
             total_memory_kib: memory_kib,
             features: features.iter().map(|feature| feature.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn automatic_chunk_choice_falls_back_to_available_model() {
+        let dir = std::env::temp_dir().join(format!(
+            "submarine-model-fallback-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("chunk_q8_mlp.ort"), []).unwrap();
+        assert_eq!(
+            resolve_available_chunk_file(&dir, "chunk_int8.ort"),
+            "chunk_q8_mlp.ort"
+        );
+        std::fs::write(dir.join("chunk_int8.ort"), []).unwrap();
+        assert_eq!(
+            resolve_available_chunk_file(&dir, "chunk_int8.ort"),
+            "chunk_int8.ort"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

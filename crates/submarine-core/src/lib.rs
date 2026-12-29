@@ -10,7 +10,9 @@ pub const STARTUP_PADDING: usize = 256;
 pub const HOP_DEFAULT: usize = 256;
 pub const OUTPUT_GAIN: f32 = -0.5;
 
-pub use acceleration::{RuntimePlan, RuntimeTier, recommend_runtime_plan};
+pub use acceleration::{
+    RuntimePlan, RuntimeTier, recommend_runtime_plan, resolve_available_chunk_file,
+};
 pub use hardware::{HardwareInfo, detect_hardware};
 pub use resample::StreamingLinearResampler;
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};

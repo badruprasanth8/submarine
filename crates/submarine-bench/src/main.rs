@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
     IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
-    recommend_runtime_plan, write_wav,
+    recommend_runtime_plan, resolve_available_chunk_file, write_wav,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -58,7 +58,8 @@ fn main() -> Result<()> {
 
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
     let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
-    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| plan.chunk_file.to_string());
+    let chunk_file = std::env::var("CHUNK_FILE")
+        .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));
     let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
         .ok()
         .and_then(|s| s.parse().ok())

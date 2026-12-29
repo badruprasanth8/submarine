@@ -109,8 +109,8 @@ struct Engine {
 
 impl Engine {
     fn start(settings: &Settings) -> anyhow::Result<Self> {
-        let binary = std::env::var("SUBMARINE_LIVE_BIN")
-            .unwrap_or_else(|_| "submarine-live".to_string());
+        let binary =
+            std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| "submarine-live".to_string());
         let mut command = Command::new(binary);
         command
             .env("SUBMARINE_PROFILE", settings.profile.as_env())
@@ -244,7 +244,11 @@ impl eframe::App for SubmarineApp {
 
             ui.horizontal(|ui| {
                 let running = self.engine.is_some();
-                let button = if running { "Stop engine" } else { "Start engine" };
+                let button = if running {
+                    "Stop engine"
+                } else {
+                    "Start engine"
+                };
                 if ui.button(button).clicked() {
                     if running {
                         self.stop_engine();

@@ -275,6 +275,10 @@ struct SubmarineApp {
     /// acted on when the cooldown expires — otherwise sustained overload
     /// at the lower profile never triggers the next stepdown.
     stepdown_pending: bool,
+    /// True when no model files exist at any resolution candidate — the
+    /// engine cannot start, so the UI says so plainly instead of surfacing
+    /// an opaque engine-exit error.
+    model_missing: bool,
     /// Some(step) while the first-run onboarding wizard is active.
     wizard_step: Option<u8>,
     tray_commands: Receiver<TrayCommand>,
@@ -326,6 +330,7 @@ impl SubmarineApp {
             user_stopped: true,
             last_stepdown_at: None,
             stepdown_pending: false,
+            model_missing: model_files_missing(),
             // First run = no enrollment recording yet: guide the user through
             // device choice and voice enrollment before anything else.
             wizard_step: if enrollment_path().exists() {
@@ -573,6 +578,33 @@ impl SubmarineApp {
             }
         }
     }
+}
+
+/// Mirrors the engine's model-dir resolution (submarine_core::runtime::
+/// resolve_model_dir): MODEL_DIR wins, then the exe-adjacent release layout,
+/// then the development relative path. The engine executable sits next to
+/// this one in both target/ and release archives, so current_exe() here is
+/// the right anchor. Returns true when no enrollment model file exists at
+/// any candidate.
+fn model_files_missing() -> bool {
+    let candidates: Vec<PathBuf> = {
+        let mut list = Vec::new();
+        if let Ok(explicit) = std::env::var("MODEL_DIR") {
+            if !explicit.is_empty() {
+                list.push(PathBuf::from(explicit));
+            }
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            list.push(dir.join("models/x7-longcall"));
+        }
+        list.push(PathBuf::from("models/x7-longcall"));
+        list
+    };
+    !candidates
+        .iter()
+        .any(|dir| dir.join("enroll_fp16.onnx").exists())
 }
 
 // ---- enrollment recording ----
@@ -954,6 +986,19 @@ impl eframe::App for SubmarineApp {
                     ui.painter().circle_filled(dot_rect.center(), 6.0, dot_color);
                     ui.label(egui::RichText::new(state).strong());
                 });
+
+                if self.model_missing {
+                    ui.add_space(6.0);
+                    ui.colored_label(
+                        egui::Color32::from_rgb(220, 80, 70),
+                        egui::RichText::new(
+                            "Voice model not found — the engine cannot start. \
+                             Run scripts/download-models.sh in your checkout, \
+                             or use a release archive (models are bundled).",
+                        )
+                        .strong(),
+                    );
+                }
 
                 ui.add_space(8.0);
                 ui.separator();

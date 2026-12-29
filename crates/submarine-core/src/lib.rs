@@ -1,4 +1,5 @@
 pub mod acceleration;
+pub mod enrich;
 pub mod gain;
 pub mod hardware;
 pub mod resample;

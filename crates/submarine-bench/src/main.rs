@@ -269,13 +269,14 @@ impl Stream {
 
     fn flush(&mut self, vl: &mut VoxLock) -> Result<Vec<f32>> {
         if self.buf.is_none() {
-            self.head.clear();
-            self.ola = vec![0.0; NFFT];
-            self.env = vec![0.0; NFFT];
-            self.dropped = 0;
-            self.n_in = 0;
-            self.n_out = 0;
-            return Ok(Vec::new());
+            if self.head.is_empty() {
+                return Ok(Vec::new());
+            }
+            let first = self.head[0];
+            let mut padded = vec![first; PAD];
+            padded.extend_from_slice(&self.head);
+            self.buf = Some(padded);
+            self.dropped = PAD;
         }
         let hop = vl.hop;
         let mut x = self.buf.as_ref().unwrap().clone();

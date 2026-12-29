@@ -92,3 +92,58 @@ Measured frontier values with margin, in `scripts/check-office-babble.py`:
 
 These floors will be tightened as the model improves; a PR that improves the
 frontier should tighten the floor in the same PR.
+## Follow-up experiments (same night, all negative or marginal)
+
+With the harness in place, four candidate improvements were measured. None
+rescue same-pitch extraction:
+
+**1. SNR scaling does not help.** Proximity is the one real-world cue in the
+product's favor — the headset wearer is typically louder than surrounding
+talkers. Measured single same-pitch interferer at 0 / +6 / +12 dB SNR:
+interferer attenuation is constant (unsuppressed) at every SNR and mixture
+SI-SDR improvement only reaches +2.5 dB even at +12 dB. The failure is not
+level-dependent; the model cannot tell the voices apart at any ratio.
+
+**2. The full-capacity teacher does not help.** teacher-q8 (128x6, ~6x the
+student's compute, leak/min 0.15 vs 0.98 on the published call-center bench)
+was integrated experimentally — which required reading LSTM state shapes
+from model metadata rather than hardcoding the student architecture — and
+measured on the same probes: same-pitch interferer identical to the student,
+low-pitch +0.8 dB, babble +0.3 dB. Model capacity is not the bottleneck.
+The teacher is not shipped; the state-shape generality fix landed because
+any future model variant now loads without code changes.
+
+**3. Enrollment phrase averaging does not help.** x7-longcall was fine-tuned
+for multi-phrase voice samples, but the published ONNX/ORT graphs freeze the
+conditioning input at exactly one 3-second phrase. Averaging the enroll
+outputs of two independent phrases of the same speaker (legal within the
+fixed graph) improves suppression by only ~+0.5 dB. The embedding is already
+self-consistent; its discriminative capacity for same-pitch voices is the
+limit.
+
+**4. True multi-phrase concatenation remains untested** — the one lever with
+published evidence behind it (x7-longcall long-call test: 5-phrase vs
+1-phrase voice samples improved median background suppression 32.3 to 37.6
+dB and dropped phrases 7 to 1). It requires re-exporting the chunk graph
+with a dynamic conditioning time dimension from the published torch
+checkpoint, then re-quantizing. That is a research project with a real
+toolchain cost, tracked as a backlog item; note the published +5 dB was
+measured on general background speech, not same-pitch interference, so the
+payoff for the hardest case is uncertain even there.
+
+## Where this leaves the product
+
+Honest capability summary as of this measurement round:
+
+- Cross-pitch interferers (roughly 50+ Hz pitch distance): strong
+  suppression, 20-40 dB. Much of a real office's noise is here.
+- Same-pitch interferers (within ~20 Hz): pass through essentially
+  unattenuated regardless of SNR, model size, or enrollment conditioning.
+- Stationary non-speech noise: 9-27 dB suppression depending on mode.
+- Net effect in a real loud office: substantial noise reduction, not
+  silence. Nearby same-pitch talkers remain audible.
+
+The pitch-distance dependency suggests the model family's extraction is
+dominated by pitch cueing. Improving same-pitch separation likely requires
+timbre-discriminative training or spatial cues (a second microphone), both
+out of scope for the current model weights.

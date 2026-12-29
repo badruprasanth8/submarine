@@ -18,6 +18,7 @@ impl HardwareInfo {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn cpu_label_linux(cpuinfo: &str) -> Option<String> {
     for line in cpuinfo.lines() {
         if let Some((key, value)) = line.split_once(':') {
@@ -29,6 +30,7 @@ fn cpu_label_linux(cpuinfo: &str) -> Option<String> {
     None
 }
 
+#[cfg(target_os = "linux")]
 fn linux_feature_flags(cpuinfo: &str) -> Vec<String> {
     let mut flags = Vec::new();
     for line in cpuinfo.lines() {
@@ -42,7 +44,8 @@ fn linux_feature_flags(cpuinfo: &str) -> Vec<String> {
     flags
 }
 
-fn memory_total_linux() -> Option<u64> {
+#[cfg(target_os = "linux")]
+fn memory_total_system() -> Option<u64> {
     let meminfo = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in meminfo.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
@@ -52,19 +55,63 @@ fn memory_total_linux() -> Option<u64> {
     None
 }
 
+#[cfg(target_os = "macos")]
+fn memory_total_system() -> Option<u64> {
+    let mut bytes = 0u64;
+    let mut length = std::mem::size_of::<u64>();
+    let mut selector = [libc::CTL_HW, libc::HW_MEMSIZE];
+    let result = unsafe {
+        libc::sysctl(
+            selector.as_mut_ptr(),
+            2,
+            &mut bytes as *mut u64 as *mut std::ffi::c_void,
+            &mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (result == 0).then_some(bytes / 1024)
+}
+
+#[cfg(target_os = "windows")]
+fn memory_total_system() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
+        None
+    } else {
+        Some(status.ullTotalPhys / 1024)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn memory_total_system() -> Option<u64> {
+    None
+}
+
 pub fn detect_hardware() -> HardwareInfo {
-    let mut cpu_label = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
-    let mut total_memory_kib = None;
-    let mut present = Vec::new();
+    let total_memory_kib = memory_total_system();
 
     #[cfg(target_os = "linux")]
-    if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
-        if let Some(label) = cpu_label_linux(&cpuinfo) {
-            cpu_label = label;
+    let (cpu_label, present) = {
+        let mut cpu_label = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
+        let mut present: Vec<String> = Vec::new();
+        if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+            if let Some(label) = cpu_label_linux(&cpuinfo) {
+                cpu_label = label;
+            }
+            present = linux_feature_flags(&cpuinfo);
         }
-        present = linux_feature_flags(&cpuinfo);
-        total_memory_kib = memory_total_linux();
-    }
+        (cpu_label, present)
+    };
+
+    #[cfg(not(target_os = "linux"))]
+    let (cpu_label, present) = (
+        format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        Vec::<String>::new(),
+    );
 
     let interesting = [
         "sse2",

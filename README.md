@@ -24,18 +24,13 @@ Download the archive for your platform from a release (or CI artifact) and extra
 
 | Platform | Archive | Notes |
 |---|---|---|
-| Linux x64 | `submarine-linux-x64.tar.gz` | uses your user-session PulseAudio/PipeWire virtual microphone |
+| Linux x64 | `submarine-linux-x64.tar.gz` | uses your user-session PulseAudio/PipeWire virtual microphone; built on the oldest LTS runner for glibc ≥ 2.35 compatibility |
+| Linux arm64 | `submarine-linux-arm64.tar.gz` | same as x64, for ARM machines |
 | Windows x64 | `submarine-windows-x64.zip` | virtual-mic backend still in validation — see issue #8 |
+| Windows arm64 | `submarine-windows-arm64.zip` | same as x64, for ARM machines |
 | macOS arm64 | `submarine-macos-arm64.tar.gz` | virtual-mic backend still in validation — see issue #9 |
 
-Then once per machine, fetch the model files (about 25 MB) into the package folder:
-
-```
-cd <extracted folder>
-./download-models.sh        # or download the four files manually on Windows
-```
-
-Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.
+The model weights are bundled inside the archive — extraction is the whole install. Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.
 
 ## Product principles
 

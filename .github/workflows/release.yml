@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the no-admin install archives: extract anywhere and run, with the
-# ONNX Runtime library and model-download script bundled next to the binaries.
+# ONNX Runtime library and model weights bundled next to the binaries.
 on:
   workflow_dispatch:
   push:
@@ -80,6 +80,10 @@ jobs:
           # Unversioned name is what the loader resolution looks for.
           ls -la "$stage"
           cp scripts/download-models.sh README.md LICENSE "$stage/" 2>/dev/null || true
+          # Bundle the model weights: one-step install, no post-extract
+          # download. The runtime resolver already prefers the exe-adjacent
+          # models/x7-longcall directory.
+          bash scripts/download-models.sh "$stage/models/x7-longcall"
           tar czf "${{ matrix.artifact }}" -C "$stage" .
       - name: Assemble package (windows)
         if: runner.os == 'Windows'
@@ -91,6 +95,12 @@ jobs:
           $ort = Get-ChildItem -Recurse ort-extract -Filter "${{ matrix.ort_lib_versioned }}" | Select-Object -First 1
           Copy-Item $ort.FullName (Join-Path $stage "${{ matrix.ort_lib }}")
           Copy-Item scripts/download-models.sh, README.md, LICENSE $stage -ErrorAction SilentlyContinue
+          # Bundle the model weights: one-step install, no post-extract download.
+          $base = "https://huggingface.co/YamiSukkehirho/voxlock-distill/resolve/main/x7-longcall-fd64x4-h256/final"
+          New-Item -ItemType Directory -Force -Path "$stage/models/x7-longcall" | Out-Null
+          foreach ($file in @("enroll_fp16.onnx", "chunk_q8_mlp.ort", "chunk_int8.ort", "HOP")) {
+            Invoke-WebRequest -Uri "$base/$file" -OutFile "$stage/models/x7-longcall/$file"
+          }
           Compress-Archive -Path "$stage/*" -DestinationPath "${{ matrix.artifact }}"
 
       - uses: actions/upload-artifact@v4

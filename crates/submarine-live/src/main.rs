@@ -49,12 +49,10 @@ impl QueueDrift {
     }
 }
 
-
 /// Input quality measurements for headset/audio-chain warnings (#26).
 /// Analyzed in the worker thread only; never in the real-time callback.
 struct InputQuality {
     samples: u64,
-    clipped: u64,
     sumsq: f64,
     peak: f32,
     window_sumsq: f64,
@@ -66,7 +64,6 @@ impl InputQuality {
     fn new() -> Self {
         Self {
             samples: 0,
-            clipped: 0,
             sumsq: 0.0,
             peak: 0.0,
             window_sumsq: 0.0,
@@ -79,9 +76,6 @@ impl InputQuality {
         let window = (SAMPLE_RATE / 20) as u64; // 50 ms windows
         for &sample in frame {
             let magnitude = sample.abs();
-            if magnitude >= 0.98 {
-                self.clipped += 1;
-            }
             self.peak = self.peak.max(magnitude);
             self.sumsq += (sample as f64) * (sample as f64);
             self.window_sumsq += (sample as f64) * (sample as f64);
@@ -100,14 +94,18 @@ impl InputQuality {
         20.0 * value.max(1e-9).log10()
     }
 
-    fn report(&self) -> (f64, f64, f64, f64, Vec<&'static str>) {
+    fn report(
+        &self,
+        callback_samples: u64,
+        callback_clipped: u64,
+    ) -> (f64, f64, f64, f64, Vec<&'static str>) {
         let rms = if self.samples > 0 {
             (self.sumsq / self.samples as f64).sqrt()
         } else {
             0.0
         };
-        let clipped_ratio = if self.samples > 0 {
-            self.clipped as f64 / self.samples as f64
+        let clipped_ratio = if callback_samples > 0 {
+            callback_clipped as f64 / callback_samples as f64
         } else {
             0.0
         };
@@ -126,7 +124,10 @@ impl InputQuality {
         if self.samples > 0 && Self::dbfs(rms) < -45.0 {
             warnings.push("low_input_level");
         }
-        if Self::dbfs(noise_floor) > -35.0 && self.window_rms.len() > 10 {
+        // Only meaningful when genuinely quiet windows exist: with continuous
+        // speech the lowest-percentile window is still speech, not noise.
+        let quiet_windows_exist = noise_floor < rms * 0.5;
+        if Self::dbfs(noise_floor) > -35.0 && self.window_rms.len() > 10 && quiet_windows_exist {
             warnings.push("high_noise_floor");
         }
         (
@@ -226,6 +227,7 @@ fn build_input<T: SizedSample>(
     mut producer: rtrb::Producer<f32>,
     dropped: Arc<AtomicU64>,
     stream_errors: Arc<AtomicU64>,
+    callback_stats: InputCallbackStats,
 ) -> Result<cpal::Stream>
 where
     f32: FromSample<T>,
@@ -235,6 +237,18 @@ where
     Ok(device.build_input_stream(
         config,
         move |data: &[T], _| {
+            let mut clipped_local = 0u64;
+            for sample in data.iter() {
+                if f32::from_sample(*sample).abs() >= 0.999 {
+                    clipped_local += 1;
+                }
+            }
+            callback_stats
+                .total
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
+            callback_stats
+                .clipped
+                .fetch_add(clipped_local, Ordering::Relaxed);
             for block in data.chunks(channels * mono.len()) {
                 let mut count = 0usize;
                 for frame in block.chunks_exact(channels) {
@@ -279,6 +293,21 @@ impl OutputStats {
             consumed_frames: Arc::new(AtomicU64::new(0)),
             first_underrun_frame: Arc::new(AtomicU64::new(u64::MAX)),
             last_underrun_frame: Arc::new(AtomicU64::new(0)),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct InputCallbackStats {
+    total: Arc<AtomicU64>,
+    clipped: Arc<AtomicU64>,
+}
+
+impl InputCallbackStats {
+    fn new() -> Self {
+        Self {
+            total: Arc::new(AtomicU64::new(0)),
+            clipped: Arc::new(AtomicU64::new(0)),
         }
     }
 }
@@ -634,6 +663,7 @@ fn main() -> Result<()> {
     });
 
     let output_stats = OutputStats::new();
+    let input_callback_stats = InputCallbackStats::new();
     let input_stream_errors = Arc::new(AtomicU64::new(0));
     let output_stream_errors = Arc::new(AtomicU64::new(0));
     let input_stream = match input_format {
@@ -643,6 +673,7 @@ fn main() -> Result<()> {
             input_tx,
             input_dropped.clone(),
             input_stream_errors.clone(),
+            input_callback_stats.clone(),
         )?,
         SampleFormat::I16 => build_input::<i16>(
             &input_device,
@@ -650,6 +681,7 @@ fn main() -> Result<()> {
             input_tx,
             input_dropped.clone(),
             input_stream_errors.clone(),
+            input_callback_stats.clone(),
         )?,
         SampleFormat::U16 => build_input::<u16>(
             &input_device,
@@ -657,6 +689,7 @@ fn main() -> Result<()> {
             input_tx,
             input_dropped.clone(),
             input_stream_errors.clone(),
+            input_callback_stats.clone(),
         )?,
         format => return Err(anyhow!("unsupported input format {format:?}")),
     };
@@ -754,7 +787,10 @@ fn main() -> Result<()> {
         }
     );
     let (input_rms_dbfs, input_peak_dbfs, clipped_ratio, noise_floor_dbfs, warnings) =
-        input_quality.report();
+        input_quality.report(
+            input_callback_stats.total.load(Ordering::Relaxed),
+            input_callback_stats.clipped.load(Ordering::Relaxed),
+        );
     println!(
         "input_rms_dbfs={input_rms_dbfs:.1} input_peak_dbfs={input_peak_dbfs:.1} input_clipped_ratio={clipped_ratio:.5} noise_floor_dbfs={noise_floor_dbfs:.1}"
     );

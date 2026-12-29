@@ -72,13 +72,25 @@ impl Default for Settings {
     }
 }
 
+fn private_config_dir() -> PathBuf {
+    let mut dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    dir.push(".config/submarine");
+    let _ = std::fs::create_dir_all(&dir);
+    // Enrollment audio is biometric data: the directory must not be
+    // traversable by other local users regardless of umask.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    dir
+}
+
 impl Settings {
     fn path() -> PathBuf {
-        let mut dir = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("."));
-        dir.push(".config/submarine");
-        let _ = std::fs::create_dir_all(&dir);
+        let mut dir = private_config_dir();
         dir.push("settings.json");
         dir
     }
@@ -113,7 +125,7 @@ impl Engine {
             std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| "submarine-live".to_string());
         let mut command = Command::new(binary);
         command
-            .arg(enrollment_path())
+            .arg(enrollment_argument(settings.mode))
             // seconds=0: continuous mode, runs until stopped.
             .arg("0")
             .arg("default")
@@ -153,6 +165,20 @@ impl Engine {
     }
 
     fn stop(&mut self) {
+        // SIGTERM first: the engine unloads its virtual microphone modules on
+        // the clean shutdown path. Fall back to SIGKILL only if it ignores us.
+        #[cfg(unix)]
+        {
+            unsafe {
+                libc::kill(self.child.id() as i32, libc::SIGTERM);
+            }
+            for _ in 0..20 {
+                if self.child.try_wait().ok().flatten().is_some() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -197,7 +223,7 @@ impl SubmarineApp {
             enrollment_status: if enrollment_path().exists() {
                 "enrolled".to_string()
             } else {
-                "not enrolled".to_string()
+                "not enrolled — record at least 3 s of your voice".to_string()
             },
             recorder: None,
             restart_attempts: 0,
@@ -246,6 +272,22 @@ impl SubmarineApp {
             engine.stop();
         }
         self.device_state = "stopped".to_string();
+    }
+
+    /// In group mode with an existing primary enrollment, recordings append
+    /// to member slots; otherwise they (over)write the primary enrollment.
+    fn next_enrollment_slot(&self) -> PathBuf {
+        if self.settings.mode != IsolationMode::Group || !enrollment_path().exists() {
+            return enrollment_path();
+        }
+        let dir = private_config_dir();
+        for index in 2..=8 {
+            let candidate = dir.join(format!("enrollment_{index}.wav"));
+            if !candidate.exists() {
+                return candidate;
+            }
+        }
+        dir.join("enrollment_8.wav")
     }
 
     fn pump_engine_events(&mut self) {
@@ -320,30 +362,59 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 struct EnrollmentRecorder {
     stream: cpal::Stream,
     samples: Arc<Mutex<Vec<f32>>>,
+    source_rate: usize,
+}
+
+/// Crude but adequate resampling for enrollment speech: linear interpolation.
+/// Aliasing risk is acceptable here because microphone speech is already
+/// band-limited in practice, and enrollment tolerates minor spectral error.
+fn resample_to_16k(samples: &[f32], source_rate: usize) -> Vec<f32> {
+    if source_rate == 16_000 {
+        return samples.to_vec();
+    }
+    let ratio = source_rate as f64 / 16_000.0;
+    let out_len = (samples.len() as f64 / ratio) as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for index in 0..out_len {
+        let position = index as f64 * ratio;
+        let base = position.floor() as usize;
+        let frac = (position - base as f64) as f32;
+        let a = samples.get(base).copied().unwrap_or(0.0);
+        let b = samples.get(base + 1).copied().unwrap_or(a);
+        out.push(a + (b - a) * frac);
+    }
+    out
 }
 
 fn enrollment_path() -> PathBuf {
-    let mut dir = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    dir.push(".config/submarine");
-    let _ = std::fs::create_dir_all(&dir);
+    let mut dir = private_config_dir();
     dir.push("enrollment.wav");
     dir
 }
 
 fn write_wav16(path: &std::path::Path, samples: &[f32]) -> anyhow::Result<()> {
+    // Write beside the target and rename atomically, so a failure never
+    // destroys a previously saved enrollment.
+    let tmp = path.with_extension("wav.tmp");
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: 16_000,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };
-    let mut writer = hound::WavWriter::create(path, spec)?;
-    for sample in samples {
-        writer.write_sample(*sample)?;
+    {
+        let mut writer = hound::WavWriter::create(&tmp, spec)?;
+        for sample in samples {
+            writer.write_sample(*sample)?;
+        }
+        writer.finalize()?;
     }
-    writer.finalize()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -358,25 +429,37 @@ fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<Enrol
             .default_input_device()
             .ok_or_else(|| anyhow::anyhow!("no default input device"))?,
     };
-    let config = cpal::StreamConfig {
-        channels: 1,
-        sample_rate: cpal::SampleRate(16_000),
-        buffer_size: cpal::BufferSize::Default,
-    };
+    // Most microphones cannot capture 16 kHz mono directly, so record in the
+    // device's default configuration and resample/downmix to what the
+    // enrollment model needs.
+    let supported = device.default_input_config()?;
+    let channels = supported.channels() as usize;
+    let source_rate = supported.sample_rate().0 as usize;
+    let config: cpal::StreamConfig = supported.into();
     let samples = Arc::new(Mutex::new(Vec::new()));
     let writer = samples.clone();
     let stream = device.build_input_stream(
         &config,
         move |data: &[f32], _| {
             if let Ok(mut guard) = writer.lock() {
-                guard.extend_from_slice(data);
+                if channels == 1 {
+                    guard.extend_from_slice(data);
+                } else {
+                    for frame in data.chunks_exact(channels) {
+                        guard.push(frame.iter().sum::<f32>() / channels as f32);
+                    }
+                }
             }
         },
         move |error| eprintln!("enrollment stream error: {error}"),
         None,
     )?;
     stream.play()?;
-    Ok(EnrollmentRecorder { stream, samples })
+    Ok(EnrollmentRecorder {
+        stream,
+        samples,
+        source_rate,
+    })
 }
 
 fn enumerate_input_devices() -> Vec<String> {
@@ -501,17 +584,25 @@ impl eframe::App for SubmarineApp {
                     if recording {
                         if let Some(recorder) = self.recorder.take() {
                             drop(recorder.stream);
-                            let samples = recorder
+                            let recorded = recorder
                                 .samples
                                 .lock()
                                 .map(|s| s.clone())
                                 .unwrap_or_default();
-                            let seconds = samples.len() as f32 / 16_000.0;
+                            let seconds = recorded.len() as f32 / recorder.source_rate as f32;
+                            let samples = resample_to_16k(&recorded, recorder.source_rate);
                             self.enrollment_status = if seconds < 3.0 {
                                 format!("too short ({seconds:.1}s) — need at least 3 s of speech")
                             } else {
-                                match write_wav16(&enrollment_path(), &samples) {
-                                    Ok(()) => format!("enrolled ({seconds:.1}s)"),
+                                let target = self.next_enrollment_slot();
+                                match write_wav16(&target, &samples) {
+                                    Ok(()) => format!(
+                                        "enrolled ({seconds:.1}s) as {}",
+                                        target
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default()
+                                    ),
                                     Err(error) => format!("save failed: {error}"),
                                 }
                             };
@@ -540,6 +631,7 @@ impl eframe::App for SubmarineApp {
                 )
                 .changed()
             {
+                apply_autostart(self.settings.start_with_computer);
                 self.settings.save();
             }
             if ui
@@ -562,6 +654,54 @@ impl eframe::App for SubmarineApp {
                     }
                 });
         });
+    }
+}
+
+/// freedesktop autostart: user-session only, no admin rights required.
+fn apply_autostart(enable: bool) {
+    let mut dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    dir.push(".config/autostart");
+    let path = dir.join("submarine.desktop");
+    if enable {
+        let _ = std::fs::create_dir_all(&dir);
+        let exe = std::env::current_exe()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "submarine-ui".to_string());
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=Submarine\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
+        );
+        let _ = std::fs::write(path, entry);
+    } else {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Resolves the enrollment argument for the engine from the isolation mode:
+/// individual uses the single enrollment, group comma-joins every enrolled
+/// member recording, group-no-filter uses the engine's passthrough mode.
+fn enrollment_argument(mode: IsolationMode) -> PathBuf {
+    match mode {
+        IsolationMode::Individual => enrollment_path(),
+        IsolationMode::GroupNoFilter => PathBuf::from("passthrough"),
+        IsolationMode::Group => {
+            let mut members = vec![enrollment_path()];
+            let dir = private_config_dir();
+            for index in 2..=8 {
+                let member = dir.join(format!("enrollment_{index}.wav"));
+                if member.exists() {
+                    members.push(member);
+                }
+            }
+            PathBuf::from(
+                members
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        }
     }
 }
 

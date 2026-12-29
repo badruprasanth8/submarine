@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    FixedOutputSincResampler, IsolationStream, PerformanceProfile,
-    SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
-    resolve_available_chunk_file, resolve_profile_plan,
+    FixedOutputSincResampler, IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock,
+    detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
+    resolve_profile_plan,
 };
 
 const MAX_DRIFT_CORRECTION_PPM: f64 = 5_000.0;

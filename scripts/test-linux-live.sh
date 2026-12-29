@@ -58,7 +58,15 @@ if [[ -z "${ORT_DYLIB_PATH:-}" ]]; then
 fi
 
 cargo build --release -q -p submarine-live
-./scripts/setup-linux-virtual-mic.sh >/dev/null
+backend="${LINUX_AUDIO_BACKEND:-pulse}"
+case "$backend" in
+  pulse) ./scripts/setup-linux-virtual-mic.sh >/dev/null ;;
+  pipewire) ./scripts/setup-pipewire-virtual-mic.sh >/dev/null ;;
+  *)
+    echo "LINUX_AUDIO_BACKEND must be pulse or pipewire, not '$backend'" >&2
+    exit 2
+    ;;
+esac
 rm -f live_test.log live_capture.raw live_capture.wav
 silence_wav="$(mktemp --suffix=.wav)"
 input_raw="$(mktemp)"
@@ -93,6 +101,7 @@ env "${env_args[@]}" ./target/release/submarine-live "$enrollment" "$seconds" \
   fake_mic_feed.monitor clearvoice_feed >live_test.log 2>&1 &
 live_pid=$!
 PULSE_SINK=fake_mic_feed paplay "$silence_wav" >/dev/null 2>&1 &
+silence_pid=$!
 
 sleep 2
 process_running() {
@@ -114,12 +123,17 @@ timeout "${record_seconds}s" parec --raw --format=s16le --rate=48000 --channels=
 record_pid=$!
 
 sleep 1
-PULSE_SINK=fake_mic_feed paplay "$input_wav" >/dev/null 2>&1 || true
+input_play_timeout=$((input_seconds + 3))
+if ((input_play_timeout < 5)); then
+  input_play_timeout=5
+fi
+PULSE_SINK=fake_mic_feed timeout "${input_play_timeout}s" paplay "$input_wav" >/dev/null 2>&1 || true
 wait "$record_pid" || true
 live_status=0
 wait "$live_pid" || live_status=$?
-kill "$clock_consumer_pid" 2>/dev/null || true
+kill "$clock_consumer_pid" "$silence_pid" 2>/dev/null || true
 wait "$clock_consumer_pid" 2>/dev/null || true
+wait "$silence_pid" 2>/dev/null || true
 if ((live_status != 0)); then
   cat live_test.log >&2
   echo "submarine-live failed with status $live_status" >&2

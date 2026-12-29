@@ -1,3 +1,10 @@
+//! Optional SIMD/FP16 acceleration detection and dispatch.
+//!
+//! CPU is always the baseline; acceleration paths must be benchmarked,
+//! never assumed faster (see docs/hardware-acceleration.md). Detection is
+//! runtime feature queries, not compile-time target assumptions, so one
+//! binary serves both a 2012 Athlon and a modern desktop.
+
 use crate::hardware::HardwareInfo;
 use std::path::Path;
 

@@ -1,3 +1,10 @@
+//! Minimal WAV read/write and enrollment-window selection.
+//!
+//! Enrollment recordings are plain 16 kHz mono s16 WAV — no metadata
+//! tricks, so any audio tool can inspect them. `fit_enrollment_phrases`
+//! picks the loudest non-overlapping 3-second windows for multi-phrase
+//! enrollment, preferring speech-rich moments over silence.
+
 use anyhow::{Context, Result, anyhow};
 use std::path::Path;
 

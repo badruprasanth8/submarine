@@ -1,3 +1,14 @@
+//! Submarine core: the platform-independent audio processing library.
+//!
+//! Everything in this crate is pure Rust with no audio-device access —
+//! sample-rate conversion, spectral noise suppression, voice enrichment,
+//! neural voice isolation, and the hardware/runtime detection that picks
+//! between them. The live engine (submarine-live) owns device I/O and
+//! threading; this crate owns the math.
+//!
+//! Real-time rules: no allocation in per-sample paths, no inference in
+//! audio callbacks — callers drive processing from a worker thread.
+
 pub mod acceleration;
 pub mod denoise;
 pub mod enrich;

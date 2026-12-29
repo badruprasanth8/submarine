@@ -1,3 +1,11 @@
+//! Streaming sample-rate conversion via windowed-sinc interpolation.
+//!
+//! Audio devices rarely run at the model's 16 kHz; these resamplers convert
+//! mic input down and engine output back up while carrying fractional-delay
+//! state across chunks so no discontinuities appear at chunk boundaries.
+//! Measured cost is about 0.05 ms per 40 ms frame per direction — cheap
+//! enough that even the Low profile never drops them.
+
 use anyhow::{Result, anyhow};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{

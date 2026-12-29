@@ -613,6 +613,9 @@ impl eframe::App for SubmarineApp {
                                 }
                             };
                         }
+                    } else if self.recorder.is_none() && self.next_enrollment_slot().is_none() {
+                        self.enrollment_status =
+                            "group full (8 members) — delete a member file first".to_string();
                     } else {
                         match start_enrollment_recording(self.settings.input_device.as_deref()) {
                             Ok(recorder) => {

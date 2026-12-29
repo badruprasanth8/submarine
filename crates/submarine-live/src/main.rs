@@ -1258,6 +1258,11 @@ fn main() -> Result<()> {
     input_stream.play()?;
     output_stream.play()?;
     println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
+    // Both streams are playing: tell the supervising UI the engine is
+    // healthy. The final statistics line also contains device_state=active,
+    // but embedded mid-line at shutdown — the UI parses whole-line prefixes,
+    // so without this line the state never becomes active while running.
+    println!("device_state=active");
     let mut device_lost = false;
     if seconds == 0 {
         // Continuous production mode: run until SIGTERM/SIGINT sets the stop

@@ -267,6 +267,14 @@ struct SubmarineApp {
     restart_attempts: u32,
     next_restart_at: Option<std::time::Instant>,
     user_stopped: bool,
+    /// Last time the adaptive logic stepped the profile down on overload;
+    /// drives the 5-minute cooldown that prevents restart thrash.
+    last_stepdown_at: Option<std::time::Instant>,
+    /// Overload was reported while the cooldown was active. The engine
+    /// warns only once per process, so the intent must be remembered and
+    /// acted on when the cooldown expires — otherwise sustained overload
+    /// at the lower profile never triggers the next stepdown.
+    stepdown_pending: bool,
     /// Some(step) while the first-run onboarding wizard is active.
     wizard_step: Option<u8>,
     tray_commands: Receiver<TrayCommand>,
@@ -316,6 +324,8 @@ impl SubmarineApp {
             restart_attempts: 0,
             next_restart_at: None,
             user_stopped: true,
+            last_stepdown_at: None,
+            stepdown_pending: false,
             // First run = no enrollment recording yet: guide the user through
             // device choice and voice enrollment before anything else.
             wizard_step: if enrollment_path().exists() {
@@ -375,6 +385,10 @@ impl SubmarineApp {
     fn stop_engine(&mut self) {
         self.user_stopped = true;
         self.next_restart_at = None;
+        // A manual stop abandons the run the overload warning belonged to;
+        // carrying the pending stepdown into a future engine would restart
+        // and downgrade it without any fresh evidence of overload.
+        self.stepdown_pending = false;
         if let Some(mut engine) = self.engine.take() {
             engine.stop();
         }
@@ -496,9 +510,13 @@ impl SubmarineApp {
             }
         }
         let Some(engine) = &self.engine else { return };
+        let mut overload_seen = false;
         while let Ok(event) = engine.events.try_recv() {
             match event {
                 EngineEvent::Line(line) => {
+                    if line.contains("processing load is at") {
+                        overload_seen = true;
+                    }
                     if let Some(state) = line.strip_prefix("device_state=") {
                         self.device_state = state.to_string();
                     }
@@ -509,6 +527,48 @@ impl SubmarineApp {
                     if self.engine_log.len() > 200 {
                         self.engine_log.remove(0);
                     }
+                }
+            }
+        }
+        if overload_seen {
+            self.stepdown_pending = true;
+        }
+        if self.stepdown_pending && self.settings.profile != Profile::Low && self.engine.is_some() {
+            // Automatic stepdown: sustained overload means the machine cannot
+            // sustain the current profile, so drop one level and restart the
+            // engine. A 5-minute cooldown prevents restart thrash if the machine is
+            // borderline at the lower profile too; warnings arriving during the
+            // cooldown stay pending and are acted on when it expires.
+            let cooling = self
+                .last_stepdown_at
+                .map(|instant| instant.elapsed() < std::time::Duration::from_secs(300))
+                .unwrap_or(false);
+            if !cooling {
+                self.stepdown_pending = false;
+                self.last_stepdown_at = Some(std::time::Instant::now());
+                let next = match self.settings.profile {
+                    Profile::Strong => Profile::Balanced,
+                    _ => Profile::Low,
+                };
+                self.settings.profile = next;
+                self.settings.save();
+                self.engine_log.push(format!(
+                    "processing overload: stepping profile down to {next:?}"
+                ));
+                self.device_state = "overloaded — switching profile".to_string();
+                // Resume the mode the engine is actually running, not the
+                // dropdown value: the user may have edited settings mid-call
+                // without restarting, and a stepdown must not silently apply
+                // those pending changes.
+                let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
+                self.stop_engine();
+                self.start_engine_with_mode(resume_mode);
+                // stop_engine marks the run as user-stopped; undo that so
+                // the replacement engine still auto-recovers on device loss,
+                // exactly like the enrollment-deletion restart path.
+                if self.engine.is_some() {
+                    self.user_stopped = false;
+                    self.restart_attempts = 0;
                 }
             }
         }

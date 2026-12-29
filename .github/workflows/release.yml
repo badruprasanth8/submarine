@@ -21,21 +21,21 @@ jobs:
         include:
           - os: ubuntu-latest
             artifact: submarine-linux-x64.tar.gz
-            ort_asset: onnxruntime-linux-x64-${{ env.ORT_VERSION }}.tgz
+            ort_asset: onnxruntime-linux-x64-1.22.0.tgz
             ort_lib: libonnxruntime.so
-            ort_lib_versioned: libonnxruntime.so.${{ env.ORT_VERSION }}
+            ort_lib_versioned: libonnxruntime.so.1.22.0
             binary_suffix: ""
           - os: windows-latest
             artifact: submarine-windows-x64.zip
-            ort_asset: onnxruntime-win-x64-${{ env.ORT_VERSION }}.zip
+            ort_asset: onnxruntime-win-x64-1.22.0.zip
             ort_lib: onnxruntime.dll
             ort_lib_versioned: onnxruntime.dll
             binary_suffix: ".exe"
           - os: macos-latest
-            artifact: submarine-macos-x64.tar.gz
-            ort_asset: onnxruntime-osx-x64-${{ env.ORT_VERSION }}.tgz
+            artifact: submarine-macos-arm64.tar.gz
+            ort_asset: onnxruntime-osx-arm64-1.22.0.tgz
             ort_lib: libonnxruntime.dylib
-            ort_lib_versioned: libonnxruntime.${{ env.ORT_VERSION }}.dylib
+            ort_lib_versioned: libonnxruntime.1.22.0.dylib
             binary_suffix: ""
     runs-on: ${{ matrix.os }}
     steps:

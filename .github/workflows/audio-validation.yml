@@ -39,7 +39,7 @@ jobs:
         run: |
           ort_dir="$RUNNER_TEMP/onnxruntime"
           mkdir -p "$ort_dir"
-          python3 -m pip download -q --only-binary=:all: --no-deps -d "$ort_dir" onnxruntime==1.23.2
+          python3 -m pip download -q --only-binary=:all: --no-deps -d "$ort_dir" onnxruntime==1.32.0
           wheel="$(find "$ort_dir" -maxdepth 1 -name 'onnxruntime-*.whl' | head -n 1)"
           python3 -m zipfile -e "$wheel" "$ort_dir/extracted"
           library="$(find "$ort_dir/extracted" -path '*/onnxruntime/capi/libonnxruntime.so.*' | head -n 1)"

@@ -37,6 +37,33 @@ impl QueueDrift {
     }
 }
 
+fn probe_typed_stream<T: SizedSample>(
+    device: &cpal::Device,
+    input: bool,
+    config: &cpal::StreamConfig,
+) -> bool {
+    let result = if input {
+        device.build_input_stream(config, |_: &[T], _| {}, |_| {}, None)
+    } else {
+        device.build_output_stream(config, |_: &mut [T], _| {}, |_| {}, None)
+    };
+    result.is_ok()
+}
+
+fn probe_stream_config(
+    device: &cpal::Device,
+    input: bool,
+    config: &cpal::StreamConfig,
+    format: SampleFormat,
+) -> bool {
+    match format {
+        SampleFormat::F32 => probe_typed_stream::<f32>(device, input, config),
+        SampleFormat::I16 => probe_typed_stream::<i16>(device, input, config),
+        SampleFormat::U16 => probe_typed_stream::<u16>(device, input, config),
+        _ => true,
+    }
+}
+
 fn choose_config(
     device: &cpal::Device,
     input: bool,
@@ -84,6 +111,9 @@ fn choose_config(
             cpal::SupportedBufferSize::Unknown => desired,
         };
         stream_config.buffer_size = cpal::BufferSize::Fixed(frames);
+        if !probe_stream_config(device, input, &stream_config, chosen.sample_format()) {
+            stream_config.buffer_size = cpal::BufferSize::Default;
+        }
     }
     Ok((stream_config, chosen.sample_format()))
 }

@@ -276,18 +276,19 @@ impl SubmarineApp {
 
     /// In group mode with an existing primary enrollment, recordings append
     /// to member slots; otherwise they (over)write the primary enrollment.
-    fn next_enrollment_slot(&self) -> PathBuf {
+    /// Returns None when every group slot is occupied — no silent overwrites.
+    fn next_enrollment_slot(&self) -> Option<PathBuf> {
         if self.settings.mode != IsolationMode::Group || !enrollment_path().exists() {
-            return enrollment_path();
+            return Some(enrollment_path());
         }
         let dir = private_config_dir();
         for index in 2..=8 {
             let candidate = dir.join(format!("enrollment_{index}.wav"));
             if !candidate.exists() {
-                return candidate;
+                return Some(candidate);
             }
         }
-        dir.join("enrollment_8.wav")
+        None
     }
 
     fn pump_engine_events(&mut self) {
@@ -594,7 +595,12 @@ impl eframe::App for SubmarineApp {
                             self.enrollment_status = if seconds < 3.0 {
                                 format!("too short ({seconds:.1}s) — need at least 3 s of speech")
                             } else {
-                                let target = self.next_enrollment_slot();
+                                let Some(target) = self.next_enrollment_slot() else {
+                                    self.enrollment_status =
+                                        "group full (8 members) — delete a member file first"
+                                            .to_string();
+                                    return;
+                                };
                                 match write_wav16(&target, &samples) {
                                     Ok(()) => format!(
                                         "enrolled ({seconds:.1}s) as {}",

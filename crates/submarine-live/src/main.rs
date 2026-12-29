@@ -880,7 +880,12 @@ fn main() -> Result<()> {
             }
         }
     } else {
-        thread::sleep(Duration::from_secs(seconds));
+        // Interruptible timed sleep: SIGTERM should end the run promptly even
+        // in validation mode rather than waiting out the full deadline.
+        let deadline = std::time::Instant::now() + Duration::from_secs(seconds);
+        while std::time::Instant::now() < deadline && !stop.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(100));
+        }
     }
     stop.store(true, Ordering::Release);
     drop(input_stream);

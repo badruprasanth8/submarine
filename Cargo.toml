@@ -3,6 +3,7 @@ members = [
     "crates/submarine-bench",
     "crates/submarine-core",
     "crates/submarine-live",
+    "crates/submarine-ui",
 ]
 resolver = "3"
 

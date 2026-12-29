@@ -1,0 +1,382 @@
+//! Submarine tray application skeleton (issue #7).
+//!
+//! Pure-Rust egui interface — deliberately no Electron or embedded webview,
+//! because the legacy-hardware target cannot afford a browser runtime. The UI
+//! drives the `submarine-live` engine as a child process and parses its
+//! machine-readable output lines for status.
+
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum Profile {
+    Low,
+    Balanced,
+    Strong,
+}
+
+impl Profile {
+    fn as_env(&self) -> &'static str {
+        match self {
+            Profile::Low => "low",
+            Profile::Balanced => "balanced",
+            Profile::Strong => "strong",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+enum IsolationMode {
+    /// Only the enrolled voice passes.
+    Individual,
+    /// Enrolled voice plus recognized group members.
+    Group,
+    /// Group mode with no voice filtering — general noise suppression only.
+    GroupNoFilter,
+}
+
+impl IsolationMode {
+    fn label(&self) -> &'static str {
+        match self {
+            IsolationMode::Individual => "Individual (only my voice)",
+            IsolationMode::Group => "Group (my team)",
+            IsolationMode::GroupNoFilter => "Group, no voice filter",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Settings {
+    profile: Profile,
+    mode: IsolationMode,
+    input_device: Option<String>,
+    start_with_computer: bool,
+    minimize_to_tray: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            profile: Profile::Balanced,
+            mode: IsolationMode::Individual,
+            input_device: None,
+            start_with_computer: false,
+            minimize_to_tray: true,
+        }
+    }
+}
+
+impl Settings {
+    fn path() -> PathBuf {
+        let mut dir = std::env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("."));
+        dir.push(".config/submarine");
+        let _ = std::fs::create_dir_all(&dir);
+        dir.push("settings.json");
+        dir
+    }
+
+    fn load() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self) {
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), text);
+        }
+    }
+}
+
+enum EngineEvent {
+    Line(String),
+    Exited,
+}
+
+struct Engine {
+    child: Child,
+    events: Receiver<EngineEvent>,
+}
+
+impl Engine {
+    fn start(settings: &Settings) -> anyhow::Result<Self> {
+        let binary = std::env::var("SUBMARINE_LIVE_BIN")
+            .unwrap_or_else(|_| "submarine-live".to_string());
+        let mut command = Command::new(binary);
+        command
+            .env("SUBMARINE_PROFILE", settings.profile.as_env())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(device) = &settings.input_device {
+            command.env("SUBMARINE_INPUT_DEVICE", device);
+        }
+        let mut child = command.spawn()?;
+        let (tx, rx) = mpsc::channel();
+        if let Some(stdout) = child.stdout.take() {
+            let tx = tx.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(EngineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(EngineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Ok(Engine { child, events: rx })
+    }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct SubmarineApp {
+    settings: Settings,
+    engine: Option<Engine>,
+    engine_log: Vec<String>,
+    device_state: String,
+    input_warnings: String,
+    devices: Vec<String>,
+    enrollment_status: String,
+}
+
+impl SubmarineApp {
+    fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        Self {
+            settings: Settings::load(),
+            engine: None,
+            engine_log: Vec::new(),
+            device_state: "stopped".to_string(),
+            input_warnings: "none".to_string(),
+            devices: enumerate_input_devices(),
+            enrollment_status: "not enrolled".to_string(),
+        }
+    }
+
+    fn start_engine(&mut self) {
+        self.settings.save();
+        match Engine::start(&self.settings) {
+            Ok(engine) => {
+                self.engine = Some(engine);
+                self.device_state = "starting".to_string();
+            }
+            Err(error) => {
+                self.engine_log.push(format!("start failed: {error}"));
+            }
+        }
+    }
+
+    fn stop_engine(&mut self) {
+        if let Some(mut engine) = self.engine.take() {
+            engine.stop();
+        }
+        self.device_state = "stopped".to_string();
+    }
+
+    fn pump_engine_events(&mut self) {
+        let Some(engine) = &self.engine else { return };
+        while let Ok(event) = engine.events.try_recv() {
+            match event {
+                EngineEvent::Line(line) => {
+                    if let Some(state) = line.strip_prefix("device_state=") {
+                        self.device_state = state.to_string();
+                    }
+                    if let Some(warnings) = line.strip_prefix("input_warnings=") {
+                        self.input_warnings = warnings.to_string();
+                    }
+                    self.engine_log.push(line);
+                    if self.engine_log.len() > 200 {
+                        self.engine_log.remove(0);
+                    }
+                }
+                EngineEvent::Exited => {
+                    self.device_state = "stopped".to_string();
+                }
+            }
+        }
+    }
+}
+
+fn enumerate_input_devices() -> Vec<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let mut names = Vec::new();
+    if let Ok(devices) = host.input_devices() {
+        for device in devices {
+            if let Ok(name) = device.name() {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+impl eframe::App for SubmarineApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pump_engine_events();
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("Submarine");
+            ui.label("Real-time voice isolation for calls");
+            ui.add_space(8.0);
+
+            ui.horizontal(|ui| {
+                let running = self.engine.is_some();
+                let button = if running { "Stop engine" } else { "Start engine" };
+                if ui.button(button).clicked() {
+                    if running {
+                        self.stop_engine();
+                    } else {
+                        self.start_engine();
+                    }
+                }
+                ui.label(format!("state: {}", self.device_state));
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label("Performance profile");
+            ui.horizontal(|ui| {
+                for (profile, label, hint) in [
+                    (Profile::Low, "Low", "oldest hardware, least CPU"),
+                    (Profile::Balanced, "Balanced", "default"),
+                    (Profile::Strong, "Strong", "best quality, more CPU"),
+                ] {
+                    if ui
+                        .radio_value(&mut self.settings.profile, profile, label)
+                        .on_hover_text(hint)
+                        .changed()
+                    {
+                        self.settings.save();
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+            ui.label("Isolation mode");
+            egui::ComboBox::from_id_salt("mode")
+                .selected_text(self.settings.mode.label())
+                .show_ui(ui, |ui| {
+                    for mode in [
+                        IsolationMode::Individual,
+                        IsolationMode::Group,
+                        IsolationMode::GroupNoFilter,
+                    ] {
+                        ui.selectable_value(&mut self.settings.mode, mode, mode.label());
+                    }
+                });
+
+            ui.add_space(4.0);
+            ui.label("Input device");
+            let selected = self
+                .settings
+                .input_device
+                .clone()
+                .unwrap_or_else(|| "system default".to_string());
+            egui::ComboBox::from_id_salt("device")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(self.settings.input_device.is_none(), "system default")
+                        .clicked()
+                    {
+                        self.settings.input_device = None;
+                        self.settings.save();
+                    }
+                    for device in self.devices.clone() {
+                        if ui
+                            .selectable_label(
+                                self.settings.input_device.as_deref() == Some(device.as_str()),
+                                &device,
+                            )
+                            .clicked()
+                        {
+                            self.settings.input_device = Some(device);
+                            self.settings.save();
+                        }
+                    }
+                });
+            if ui.button("Refresh devices").clicked() {
+                self.devices = enumerate_input_devices();
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label("Voice enrollment");
+            ui.horizontal(|ui| {
+                if ui.button("Record enrollment").clicked() {
+                    self.enrollment_status =
+                        "enrollment recording not yet implemented (#6)".to_string();
+                }
+                ui.label(&self.enrollment_status);
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            if ui
+                .checkbox(
+                    &mut self.settings.start_with_computer,
+                    "Start with computer",
+                )
+                .changed()
+            {
+                self.settings.save();
+            }
+            if ui
+                .checkbox(&mut self.settings.minimize_to_tray, "Minimize to tray")
+                .changed()
+            {
+                self.settings.save();
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.label(format!("input warnings: {}", self.input_warnings));
+            ui.label("Engine log");
+            egui::ScrollArea::vertical()
+                .max_height(160.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in &self.engine_log {
+                        ui.monospace(line);
+                    }
+                });
+        });
+    }
+}
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([480.0, 640.0])
+            .with_title("Submarine"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "submarine",
+        options,
+        Box::new(|cc| Ok(Box::new(SubmarineApp::new(cc)))),
+    )
+}

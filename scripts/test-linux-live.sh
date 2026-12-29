@@ -61,7 +61,8 @@ cargo build --release -q -p submarine-live
 ./scripts/setup-linux-virtual-mic.sh >/dev/null
 rm -f live_test.log live_capture.raw live_capture.wav
 silence_wav="$(mktemp --suffix=.wav)"
-trap 'rm -f "$silence_wav"' EXIT
+input_raw="$(mktemp)"
+trap 'rm -f "$silence_wav" "$input_raw"' EXIT
 python3 - "$seconds" "$silence_wav" <<'PY'
 import sys
 import wave
@@ -73,6 +74,10 @@ with wave.open(sys.argv[2], "wb") as wav:
     wav.setframerate(16_000)
     wav.writeframes(b"\0\0" * 16_000 * seconds)
 PY
+
+if command -v ffmpeg >/dev/null 2>&1; then
+  ffmpeg -hide_banner -loglevel error -i "$input_wav" -f s16le -ar 16000 -ac 1 "$input_raw" -y || true
+fi
 
 env_args=()
 for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_BUFFER_MS OUTPUT_BUFFER_MS; do
@@ -118,6 +123,48 @@ if [[ ! -s live_capture.raw ]]; then
   echo "smoke test produced no captured audio" >&2
   exit 1
 fi
+
+python3 - "$input_raw" live_capture.raw <<'PY' || true
+import os
+import sys
+
+try:
+    import numpy as np
+except Exception:
+    print("latency estimate skipped: numpy is not available")
+    raise SystemExit
+
+def envelope_onset(path, rate):
+    if os.path.getsize(path) == 0:
+        return None
+    samples = np.fromfile(path, dtype=np.int16)
+    width = max(1, rate // 100)
+    count = len(samples) // width
+    if count == 0:
+        return None
+    blocks = samples[: count * width].reshape(count, width).astype(np.float32) / 32768.0
+    energy = np.sqrt(np.mean(blocks * blocks, axis=1))
+    peak = float(energy.max())
+    if peak <= 0:
+        return None
+    threshold = max(0.0005, peak * 0.05)
+    active = np.flatnonzero(energy > threshold)
+    if len(active) == 0:
+        return None
+    return float(active[0] * width / rate)
+
+input_onset = envelope_onset(sys.argv[1], 16_000)
+capture_onset = envelope_onset(sys.argv[2], 48_000)
+if input_onset is not None and capture_onset is not None:
+    latency_ms = (capture_onset - 1.0 - input_onset) * 1000.0
+    print(
+        "latency_estimate_ms={:.0f} input_onset_s={:.3f} capture_onset_s={:.3f}".format(
+            latency_ms, input_onset, capture_onset
+        )
+    )
+else:
+    print("latency estimate unavailable: no clear input or output onset")
+PY
 
 if command -v ffmpeg >/dev/null 2>&1; then
   ffmpeg -hide_banner -loglevel error -f s16le -ar 48000 -ac 1 -i live_capture.raw \

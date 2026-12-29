@@ -36,19 +36,21 @@ After correcting PCM16 WAV scaling, the Rust streaming prototype matched the Pyt
 
 The validation spike demonstrated Rust streaming inference, Linux virtual microphone capture, and browser/WebRTC consumption of the virtual microphone.
 
-The first independent `submarine-live` implementation now demonstrates the same path without copying Hush AI's resampler or drift-controller implementation. In a 20 second virtual-device smoke test on the development VM:
+The first independent `submarine-live` implementation now demonstrates the same path without copying Hush AI's resampler or drift-controller implementation. A five minute virtual-device run on the development VM used the automatically selected balanced plan (`chunk_int8.ort`, 20 ms frames, one inference thread):
 
 - Input format: 16 kHz mono through PulseAudio.
 - Output format: 48 kHz mono through the virtual microphone path.
-- Processed audio: 18.02 seconds (the test input itself did not occupy the full run).
+- Runtime: 304 seconds requested; 302.18 seconds processed.
 - Input drops: 0.
 - Output queue drops: 0.
-- Output callback underruns: 3,150 samples, about 66 ms total over the 20 second run.
-- Inference time: p50 4.88 ms, p95 14.76 ms, max 36.65 ms per 20 ms frame.
-- Measured live onset was about 180 ms after playback began; the enhanced offline output itself starts about 140 ms after input onset, so queue/device buffering contributed roughly 40 ms in this harness.
-- Fixed-alignment waveform correlation against the offline Rust output was high during the early speech portion (about 0.9–0.99 for the first several 0.5 second segments), then degraded as underrun gaps and clock drift accumulated.
+- Output callback underruns: 3,198 samples, about 66.6 ms total over five minutes.
+- Inference time: p50 3.16 ms, p95 8.80 ms, max 50.45 ms per 20 ms frame.
 
-This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, long calls, real microphones, higher-quality resampling, and robust clock drift still need validation.
+A shorter run with fixed 20 ms device buffers reported an output queue level of 15.9 ms minimum, 35.6 ms average, and 53.2 ms maximum, with 978 underrun samples (about 20 ms) over the roughly 10 seconds of processed input. Its envelope-onset estimate was 80 ms end-to-end through the virtual-device harness. That estimate includes device buffering and model startup behavior; it is a repeatable harness metric, not a precise cross-correlation measurement.
+
+Very small requested buffers are not assumed to be valid: a rejected 5 ms input buffer is probed before startup and falls back to the backend default rather than failing the microphone stream. Buffer duration is calculated from the negotiated device rate, not merely the preferred rate.
+
+This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, real microphones, higher-quality resampling, precise latency measurement, and robust clock drift still need validation. The long-run counter evidence is promising, but waveform alignment/drift was not measured in that run.
 
 ### Legacy CPU proxy
 

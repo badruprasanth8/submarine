@@ -128,6 +128,31 @@ def main():
             f"-{args.min_interferer_attenuation_db:g}dB"
         )
 
+    # Mixture-content gate: in regions where the target is silent, the
+    # enhanced mixture is only interferer + noise residue and must be
+    # strongly attenuated. A passthrough enhancer scores about 0 dB here.
+    width = 160
+    count = min(len(target), len(mixture), len(enhanced_mix)) // width
+    if count > 10:
+        target_blocks = target[: count * width].reshape(count, width)
+        target_energy = np.sqrt((target_blocks * target_blocks).mean(axis=1))
+        active = target_energy > max(1e-4, target_energy.max() * 0.05)
+        if (~active).sum() > 5:
+            mixture_blocks = mixture[: count * width].reshape(count, width)
+            enhanced_blocks = enhanced_mix[: count * width].reshape(count, width)
+            inactive_input = mixture_blocks[~active]
+            inactive_output = enhanced_blocks[~active]
+            mixture_attenuation = db(
+                float(np.sqrt((inactive_output * inactive_output).mean()))
+                / max(float(np.sqrt((inactive_input * inactive_input).mean())), 1e-12)
+            )
+            metrics["mixture_inactive_attenuation_db"] = round(mixture_attenuation, 2)
+            if mixture_attenuation > -8.0:
+                failures.append(
+                    f"mixture_inactive_attenuation={mixture_attenuation:g}dB weaker than "
+                    "-8.0dB: interferer/noise survive in the enhanced mixture"
+                )
+
     # Noise-only input: steady noise should be strongly suppressed.
     noise_attenuation = db(rms(enhanced_noise) / max(rms(noise), 1e-12))
     metrics["noise_attenuation_db"] = round(noise_attenuation, 2)
@@ -144,6 +169,22 @@ def main():
         failures.append(
             f"target_retention={retention:g}dB below {args.min_target_retention_db:g}dB"
         )
+
+    for name, enhanced, source in [
+        ("mixture", enhanced_mix, mixture),
+        ("target", enhanced_target, target),
+        ("interferer", enhanced_interferer, interferer),
+        ("noise", enhanced_noise, noise),
+    ]:
+        if len(source) == 0:
+            continue
+        coverage = len(enhanced) / len(source)
+        metrics[f"{name}_duration_coverage"] = round(coverage, 3)
+        if coverage < 0.95:
+            failures.append(
+                f"{name} enhanced output covers {coverage:g} of input: "
+                "truncated recordings cannot validate isolation"
+            )
 
     metrics["failures"] = failures
     with open(args.json_out, "w") as handle:

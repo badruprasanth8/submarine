@@ -14,6 +14,7 @@ use submarine_core::{
 struct QueueDrift {
     target_seconds: f64,
     filtered_error: f64,
+    integral_ppm: f64,
     correction_ppm: f64,
 }
 
@@ -22,6 +23,7 @@ impl QueueDrift {
         Self {
             target_seconds: target_samples as f64 / output_rate as f64,
             filtered_error: 0.0,
+            integral_ppm: 0.0,
             correction_ppm: 0.0,
         }
     }
@@ -34,7 +36,9 @@ impl QueueDrift {
         let error = queued as f64 / output_rate as f64 - self.target_seconds;
         let alpha = elapsed_seconds / (2.0 + elapsed_seconds);
         self.filtered_error += alpha * (error - self.filtered_error);
-        let desired = (self.filtered_error * 20_000.0).clamp(-2000.0, 2000.0);
+        self.integral_ppm = (self.integral_ppm + 700.0 * self.filtered_error * elapsed_seconds)
+            .clamp(-1000.0, 1000.0);
+        let desired = (50_000.0 * self.filtered_error + self.integral_ppm).clamp(-1000.0, 1000.0);
         let limit = (100.0 * elapsed_seconds).max(0.1);
         self.correction_ppm += (desired - self.correction_ppm).clamp(-limit, limit);
         self.correction_ppm
@@ -402,9 +406,6 @@ fn main() -> Result<()> {
     let output_capacity = (output_rate * 2) as usize;
     let (mut output_tx, output_rx) = rtrb::RingBuffer::<f32>::new(output_capacity);
     let prefill = output_rate as usize * prefill_ms / 1000;
-    for _ in 0..prefill {
-        let _ = output_tx.push(0.0);
-    }
 
     let stop = Arc::new(AtomicBool::new(false));
     let output_started = Arc::new(AtomicBool::new(false));
@@ -624,4 +625,35 @@ fn main() -> Result<()> {
         summary.max_ms
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QueueDrift;
+
+    #[test]
+    fn drift_controller_tracks_realistic_clock_skew() {
+        let rate = 48_000u32;
+        let target_samples = 2_400usize;
+        for skew_ppm in [-400.0, 400.0] {
+            let mut controller = QueueDrift::new(target_samples, rate);
+            let mut queued_seconds = target_samples as f64 / rate as f64;
+            for _ in 0..15_000 {
+                let observed = (queued_seconds * rate as f64).round() as usize;
+                let correction = controller.update(observed, rate, 0.020);
+                queued_seconds +=
+                    0.020 * ((1.0 + skew_ppm * 1e-6) / (1.0 + correction * 1e-6) - 1.0);
+            }
+            let target_seconds = target_samples as f64 / rate as f64;
+            assert!(
+                (queued_seconds - target_seconds).abs() < 0.001,
+                "skew={skew_ppm} queued={queued_seconds}"
+            );
+            assert!(
+                (controller.correction() - skew_ppm).abs() < 50.0,
+                "skew={skew_ppm} correction={}",
+                controller.correction()
+            );
+        }
+    }
 }

@@ -98,6 +98,7 @@ impl InputQuality {
         &self,
         callback_samples: u64,
         callback_clipped: u64,
+        bluetooth_input: bool,
     ) -> (f64, f64, f64, f64, Vec<&'static str>) {
         let rms = if self.samples > 0 {
             (self.sumsq / self.samples as f64).sqrt()
@@ -118,6 +119,9 @@ impl InputQuality {
             sorted[index] as f64
         };
         let mut warnings = Vec::new();
+        if bluetooth_input {
+            warnings.push("bluetooth_bandwidth_risk");
+        }
         if clipped_ratio > 0.001 {
             warnings.push("clipping");
         }
@@ -151,6 +155,43 @@ fn probe_typed_stream<T: SizedSample>(
         device.build_output_stream(config, |_: &mut [T], _| {}, |_| {}, None)
     };
     result.is_ok()
+}
+
+/// Bluetooth HFP/HSP links carry microphone audio in narrowband (8 kHz) or
+/// at best wideband (16 kHz) speech codecs, destroying the bandwidth that
+/// voice isolation depends on. Detection is best-effort: exact cpal/ALSA
+/// names, or the PulseAudio device.bus property when going through the
+/// "pulse" wrapper device.
+fn bluetooth_name_hint(name: &str) -> bool {
+    let lowered = name.to_lowercase();
+    lowered.contains("bluez")
+        || lowered.contains("bluetooth")
+        || lowered.contains("airpods")
+        || lowered.contains("headset")
+}
+
+fn pactl_default_source_is_bluetooth() -> bool {
+    let run = |args: &[&str]| {
+        std::process::Command::new("pactl")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+    };
+    let Some(default) = run(&["get-default-source"]) else {
+        return false;
+    };
+    let default = default.trim().to_string();
+    if default.is_empty() {
+        return false;
+    }
+    let Some(listing) = run(&["list", "sources"]) else {
+        return false;
+    };
+    listing.split("Source #").any(|block| {
+        block.contains(&format!("Name: {default}")) && block.contains("device.bus = bluetooth")
+    })
 }
 
 fn probe_stream_config(
@@ -593,6 +634,22 @@ fn main() -> Result<()> {
         }
     };
 
+    let input_device_name = input_device.name().unwrap_or_default();
+    let bluetooth_detected = bluetooth_name_hint(&input_device_name)
+        || (input_device_name == "pulse" && pactl_default_source_is_bluetooth());
+    println!(
+        "input_device_name={} input_bluetooth_detected={}",
+        input_device_name,
+        if bluetooth_detected { "yes" } else { "no" }
+    );
+    if bluetooth_detected {
+        eprintln!(
+            "warning: bluetooth input detected — HFP/HSP codecs narrow the microphone \
+             bandwidth and badly degrade voice isolation; a wired or USB mic is strongly \
+             recommended"
+        );
+    }
+
     let mut virtual_mic = None;
     let output_sink = if output_sink == "virtual" {
         virtual_mic = Some(VirtualMic::create()?);
@@ -1008,6 +1065,7 @@ fn main() -> Result<()> {
         input_quality.report(
             input_callback_stats.total.load(Ordering::Relaxed),
             input_callback_stats.clipped.load(Ordering::Relaxed),
+            bluetooth_detected,
         );
     println!(
         "input_rms_dbfs={input_rms_dbfs:.1} input_peak_dbfs={input_peak_dbfs:.1} input_clipped_ratio={clipped_ratio:.5} noise_floor_dbfs={noise_floor_dbfs:.1}"

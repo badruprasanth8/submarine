@@ -60,6 +60,18 @@ fi
 cargo build --release -q -p submarine-live
 ./scripts/setup-linux-virtual-mic.sh >/dev/null
 rm -f live_test.log live_capture.raw live_capture.wav
+silence_wav=/tmp/submarine-live-silence.wav
+python3 - "$seconds" "$silence_wav" <<'PY'
+import sys
+import wave
+
+seconds = int(sys.argv[1]) + 2
+with wave.open(sys.argv[2], "wb") as wav:
+    wav.setnchannels(1)
+    wav.setsampwidth(2)
+    wav.setframerate(16_000)
+    wav.writeframes(b"\0\0" * 16_000 * seconds)
+PY
 
 MODEL_DIR="${MODEL_DIR:-models/x7-longcall}" \
 CHUNK_FILE="${CHUNK_FILE:-chunk_q8_mlp.ort}" \
@@ -69,6 +81,7 @@ PREFILL_MS="${PREFILL_MS:-40}" \
 ./target/release/submarine-live "$enrollment" "$seconds" fake_mic_feed.monitor clearvoice_feed \
   >live_test.log 2>&1 &
 live_pid=$!
+PULSE_SINK=fake_mic_feed paplay "$silence_wav" >/dev/null 2>&1 &
 
 sleep 2
 process_running() {

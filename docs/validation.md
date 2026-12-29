@@ -170,8 +170,8 @@ gates as the synthetic fixtures. Reference measurement on this VM:
 
 | Metric | Real-speech result |
 |---|---|
-| SI-SDR improvement | +11.6 dB (-0.17 -> 11.45) |
-| Interferer attenuation | -25.0 dB |
+| SI-SDR improvement | +11.8 dB |
+| Interferer attenuation | -26.5 dB |
 | Noise attenuation | -26.6 dB |
 | Target retention | +0.6 dB |
 

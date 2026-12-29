@@ -40,8 +40,10 @@ def scale_rms(x, rms):
     return x * (rms / current)
 
 # RMS-matched so neither talker is favored: equal-level competition.
-target_s = np.clip(scale_rms(target, 0.1), -1, 1)
-inter_s = np.clip(scale_rms(interferer, 0.1), -1, 1)
+# 0.06 keeps speech peaks (~4-5x RMS) and their sum well below full scale,
+# so neither the reference tracks nor the mixture clip.
+target_s = scale_rms(target, 0.06)
+inter_s = scale_rms(interferer, 0.06)
 rng = np.random.default_rng(7)
 noise = rng.normal(0, 0.02, n).astype(np.float32)
 mixture = np.clip(target_s + inter_s + noise, -1, 1)

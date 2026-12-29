@@ -1,0 +1,120 @@
+//! Persistent user settings: performance profile, isolation mode, devices,
+//! enrollment references — saved as JSON in the per-user config directory.
+
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) enum Profile {
+    Low,
+    Balanced,
+    Strong,
+}
+
+impl Profile {
+    pub(crate) fn as_env(&self) -> &'static str {
+        match self {
+            Profile::Low => "low",
+            Profile::Balanced => "balanced",
+            Profile::Strong => "strong",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) enum IsolationMode {
+    /// Only the enrolled voice passes.
+    Individual,
+    /// Enrolled voice plus recognized group members.
+    Group,
+    /// Group mode with no voice filtering — general noise suppression only.
+    GroupNoFilter,
+}
+
+impl IsolationMode {
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            IsolationMode::Individual => "Individual (only my voice)",
+            IsolationMode::Group => "Group (my team)",
+            IsolationMode::GroupNoFilter => "Group, no voice filter",
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Settings {
+    pub(crate) profile: Profile,
+    pub(crate) mode: IsolationMode,
+    pub(crate) input_device: Option<String>,
+    /// Meeting-app output routing: None means the automatic Linux virtual
+    /// microphone; a name selects a concrete output device (e.g. a virtual
+    /// cable's playback side on Windows/macOS).
+    #[serde(default)]
+    pub(crate) output_device: Option<String>,
+    pub(crate) start_with_computer: bool,
+    pub(crate) minimize_to_tray: bool,
+    /// serde(default) so settings saved before this field existed still
+    /// load — otherwise an upgrade silently wipes the whole configuration.
+    #[serde(default = "default_enrichment")]
+    pub(crate) enrichment: bool,
+    /// Whether the engine should be running. Persisted so a relaunch —
+    /// above all the start-with-computer launch — restores the state the
+    /// user left the app in instead of always booting silent.
+    #[serde(default)]
+    pub(crate) engine_enabled: bool,
+}
+
+pub(crate) fn default_enrichment() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            profile: Profile::Balanced,
+            mode: IsolationMode::Individual,
+            input_device: None,
+            output_device: None,
+            start_with_computer: false,
+            minimize_to_tray: true,
+            enrichment: true,
+            engine_enabled: false,
+        }
+    }
+}
+
+pub(crate) fn private_config_dir() -> PathBuf {
+    let mut dir = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    dir.push(".config/submarine");
+    let _ = std::fs::create_dir_all(&dir);
+    // Enrollment audio is biometric data: the directory must not be
+    // traversable by other local users regardless of umask.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    dir
+}
+
+impl Settings {
+    pub(crate) fn path() -> PathBuf {
+        let mut dir = private_config_dir();
+        dir.push("settings.json");
+        dir
+    }
+
+    pub(crate) fn load() -> Self {
+        std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn save(&self) {
+        if let Ok(text) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(Self::path(), text);
+        }
+    }
+}

@@ -976,6 +976,13 @@ impl eframe::App for SubmarineApp {
                                     || enrollment_path().exists();
                                 if can_restart {
                                     self.start_engine_with_mode(resume_mode);
+                                    // stop_engine() above marked this a manual
+                                    // stop, but the deletion restart is part of
+                                    // normal operation — re-arm auto-recovery
+                                    // or the next unexpected exit leaves the
+                                    // virtual microphone offline.
+                                    self.user_stopped = false;
+                                    self.restart_attempts = 0;
                                     self.enrollment_status
                                         .push_str(" — engine restarted to apply");
                                 } else {

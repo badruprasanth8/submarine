@@ -16,8 +16,30 @@ const uploadToken = randomBytes(16).toString("hex");
 const page = `<!doctype html>
 <html><body><script>
 (async () => {
-  const stream = await navigator.mediaDevices.getUserMedia({
+  const constraints = {
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  };
+  let stream = await navigator.mediaDevices.getUserMedia(constraints);
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const inputs = devices.filter((device) => device.kind === "audioinput")
+    .map((device) => ({ label: device.label, deviceId: device.deviceId }));
+  const preferred = devices.find((device) =>
+    device.kind === "audioinput" && /submarine|clearvoice/i.test(device.label));
+  if (preferred) {
+    stream.getTracks().forEach((track) => track.stop());
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { ...constraints.audio, deviceId: { exact: preferred.deviceId } },
+    });
+  }
+  const track = stream.getAudioTracks()[0];
+  await fetch("/diag", {
+    method: "POST",
+    body: JSON.stringify({
+      inputs,
+      selected: track.label,
+      settings: track.getSettings(),
+      preferred: preferred ? preferred.label : null,
+    }),
   });
   const recorder = new MediaRecorder(stream);
   const chunks = [];
@@ -56,6 +78,15 @@ const server = http.createServer((request, response) => {
     });
     return;
   }
+  if (request.url === "/diag") {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      console.log("browser device diagnostics:", Buffer.concat(chunks).toString());
+      response.end("ok");
+    });
+    return;
+  }
   if (request.url?.startsWith("/error")) {
     console.error("browser capture error:", request.url);
     response.end("error");
@@ -84,10 +115,12 @@ const executablePath = findChrome();
 const browser = await launch({
   executablePath,
   headless: "new",
+  dumpio: process.env.WEBRTC_DEBUG === "1",
   args: [
     "--no-sandbox",
     "--use-fake-ui-for-media-stream",
     "--autoplay-policy=no-user-gesture-required",
+    "--enable-logging=stderr",
   ],
 });
 

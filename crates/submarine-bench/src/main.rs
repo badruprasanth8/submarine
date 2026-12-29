@@ -2,7 +2,8 @@ use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
-    IsolationStream, SAMPLE_RATE, VoxLock, fit_enrollment_sample, read_wav, write_wav,
+    IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
+    write_wav,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -25,20 +26,6 @@ fn normalized_path(path: &Path) -> PathBuf {
 
 fn same_file_path(a: &Path, b: &Path) -> bool {
     normalized_path(a) == normalized_path(b)
-}
-
-fn cpu_label() -> String {
-    #[cfg(target_os = "linux")]
-    if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
-        for line in cpuinfo.lines() {
-            if let Some((key, value)) = line.split_once(':') {
-                if key.trim() == "model name" {
-                    return value.trim().to_string();
-                }
-            }
-        }
-    }
-    format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
 fn main() -> Result<()> {
@@ -78,11 +65,17 @@ fn main() -> Result<()> {
         inference_threads,
     )?;
 
-    println!("cpu={}", cpu_label());
+    let hardware = detect_hardware();
+    println!("cpu={}", hardware.cpu_label);
+    println!("logical_cores={}", hardware.logical_cores);
+    if let Some(memory_kib) = hardware.total_memory_kib {
+        println!("memory_total_mib={}", memory_kib / 1024);
+    }
+    println!("cpu_features={}", hardware.feature_csv());
     println!(
         "target={} {} model_dir={} chunk_file={} packet_ms={} threads={} hop={}",
-        std::env::consts::OS,
-        std::env::consts::ARCH,
+        hardware.os,
+        hardware.arch,
         model_dir,
         chunk_file,
         packet_ms,

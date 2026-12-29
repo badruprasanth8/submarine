@@ -1,3 +1,4 @@
+pub mod hardware;
 pub mod voxlock;
 pub mod wav;
 
@@ -7,5 +8,6 @@ pub const STARTUP_PADDING: usize = 256;
 pub const HOP_DEFAULT: usize = 256;
 pub const OUTPUT_GAIN: f32 = -0.5;
 
+pub use hardware::{HardwareInfo, detect_hardware};
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};
 pub use wav::{ENROLLMENT_SAMPLES, fit_enrollment_sample, read_wav, write_wav};

@@ -9,7 +9,8 @@ for pattern in sink_name=fake_mic_feed sink_name=clearvoice_feed source_name=cle
 done
 
 if command -v pw-cli >/dev/null 2>&1; then
-  pw-cli ls Node 2>/dev/null | awk '
+  pw_nodes="$(pw-cli ls Node 2>/dev/null || true)"
+  printf '%s\n' "$pw_nodes" | awk '
     /^[[:space:]]*id / { id=$2; gsub(",", "", id) }
     /node.name = "clearvoice_microphone"/ { print id }
   ' | while read -r node_id; do

@@ -817,6 +817,40 @@ fn main() -> Result<()> {
     if input_source != "default" {
         unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
     }
+
+    // Feedback-loop guard, evaluated here for the same thread-safety reason:
+    // after a supervised restart the server default source can be
+    // Submarine's own virtual microphone (newest source wins on several
+    // servers), and capturing it loops processed output back as input while
+    // the watchdog sees healthy callbacks. A PULSE_SOURCE already present in
+    // the environment is an explicit capture route chosen outside Submarine;
+    // the guard must not override it. The guard keys on the default-device
+    // path only — an explicit SUBMARINE_INPUT_DEVICE means the user picked a
+    // device and gets exactly that.
+    let external_route = std::env::var("PULSE_SOURCE")
+        .ok()
+        .is_some_and(|value| !value.is_empty() && value != "@DEFAULT_SOURCE@");
+    let explicit_device = std::env::var("SUBMARINE_INPUT_DEVICE")
+        .ok()
+        .is_some_and(|value| !value.is_empty());
+    if input_source == "default" && !external_route && !explicit_device {
+        let default_name = pactl_default_source_name().unwrap_or_default();
+        if default_name.contains("clearvoice") {
+            match pactl_first_real_source() {
+                Some(real) => {
+                    eprintln!(
+                        "warning: default source '{default_name}' is Submarine's own output, capturing '{real}' instead"
+                    );
+                    unsafe { std::env::set_var("PULSE_SOURCE", &real) };
+                }
+                None => {
+                    eprintln!(
+                        "warning: no non-Submarine capture source available; input may be silent"
+                    );
+                }
+            }
+        }
+    }
     let hardware = detect_hardware();
     let profile = std::env::var("SUBMARINE_PROFILE")
         .ok()
@@ -903,34 +937,6 @@ fn main() -> Result<()> {
              bandwidth and badly degrade voice isolation; a wired or USB mic is strongly \
              recommended"
         );
-    }
-
-    // Feedback-loop guard: after a supervised restart the server default
-    // source can be Submarine's own virtual microphone (newest source wins
-    // on several servers). Capturing it loops processed output back as
-    // input and the watchdog never fires because callbacks look healthy.
-    // A PULSE_SOURCE already present in the environment is an explicit
-    // capture route chosen outside Submarine; the guard must not override it.
-    let external_route = std::env::var("PULSE_SOURCE")
-        .ok()
-        .is_some_and(|value| !value.is_empty() && value != "@DEFAULT_SOURCE@");
-    if input_device_name == "pulse" && input_source == "default" && !external_route {
-        let default_name = pactl_default_source_name().unwrap_or_default();
-        if default_name.contains("clearvoice") {
-            match pactl_first_real_source() {
-                Some(real) => {
-                    eprintln!(
-                        "warning: default source '{default_name}' is Submarine's own output, capturing '{real}' instead"
-                    );
-                    unsafe { std::env::set_var("PULSE_SOURCE", &real) };
-                }
-                None => {
-                    eprintln!(
-                        "warning: no non-Submarine capture source available; input may be silent"
-                    );
-                }
-            }
-        }
     }
 
     let mut virtual_mic = None;

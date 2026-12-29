@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             artifact: submarine-linux-x64.tar.gz
             ort_asset: onnxruntime-linux-x64-1.22.0.tgz
             ort_lib: libonnxruntime.so

@@ -1026,6 +1026,17 @@ fn main() -> Result<()> {
     let worker_input_dropped = input_dropped.clone();
     let mut gain = OutputGain::new();
     let mut enrich = submarine_core::enrich::EnrichmentChain::from_environment();
+    // No-filter mode still owes noise removal: the x7 model cannot run
+    // without enrollment, so passthrough audio goes through classical
+    // spectral suppression at the microphone's native rate instead of the
+    // raw feed the mode shipped with.
+    let mut denoise = if passthrough {
+        Some(submarine_core::denoise::SpectralNoiseSuppressor::new(
+            input_rate,
+        ))
+    } else {
+        None
+    };
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut streams = streams;
@@ -1113,7 +1124,12 @@ fn main() -> Result<()> {
                 let input_frame: Vec<f32> = frame_input.drain(..frame).collect();
                 input_quality.observe(&input_frame);
                 let mut rendered: Option<Vec<f32>> = if streams.is_empty() {
-                    Some(input_frame.clone())
+                    let suppressor = denoise
+                        .as_mut()
+                        .ok_or_else(|| anyhow!("denoise missing for passthrough"))?;
+                    let mut suppressed = Vec::new();
+                    suppressor.process(&input_frame, &mut suppressed);
+                    Some(suppressed)
                 } else {
                     None
                 };

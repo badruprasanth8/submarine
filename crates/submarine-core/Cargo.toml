@@ -12,6 +12,7 @@ hound = "3.5"
 ndarray = "0.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
 rubato = "5.2"
+rustfft = "6.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

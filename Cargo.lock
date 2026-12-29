@@ -2824,6 +2824,7 @@ dependencies = [
  "ndarray",
  "ort",
  "rubato",
+ "rustfft",
  "windows-sys 0.59.0",
 ]
 

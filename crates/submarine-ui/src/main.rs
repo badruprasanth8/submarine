@@ -56,7 +56,7 @@ impl IsolationMode {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Settings {
     profile: Profile,
     mode: IsolationMode,
@@ -274,10 +274,16 @@ impl SubmarineApp {
         self.user_stopped = false;
         self.restart_attempts = 0;
         self.settings.save();
-        match Engine::start(&self.settings) {
+        self.start_engine_with_mode(self.settings.mode);
+    }
+
+    fn start_engine_with_mode(&mut self, mode: IsolationMode) {
+        let mut start_settings = self.settings.clone();
+        start_settings.mode = mode;
+        match Engine::start(&start_settings) {
             Ok(engine) => {
                 self.engine = Some(engine);
-                self.engine_mode = Some(self.settings.mode);
+                self.engine_mode = Some(mode);
                 self.device_state = "starting".to_string();
             }
             Err(error) => {
@@ -393,7 +399,12 @@ impl SubmarineApp {
         {
             self.next_restart_at = None;
             self.restart_attempts += 1;
-            match Engine::start(&self.settings) {
+            // Resume the mode the lost engine was running, not whatever the
+            // dropdown shows now.
+            let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
+            let mut start_settings = self.settings.clone();
+            start_settings.mode = resume_mode;
+            match Engine::start(&start_settings) {
                 Ok(engine) => {
                     self.engine = Some(engine);
                     self.device_state = "restarting".to_string();
@@ -953,11 +964,18 @@ impl eframe::App for SubmarineApp {
                                 IsolationMode::Individual => path == enrollment_path(),
                             };
                             if in_use && self.engine.is_some() {
+                                let resume_mode = active_mode;
                                 self.stop_engine();
-                                let can_restart = self.settings.mode != IsolationMode::Individual
+                                // Restarting applies the settings dropdown's
+                                // current mode — but the user only touched
+                                // enrollment, so resume what was running. A
+                                // mode switch the user actually wants is
+                                // applied by pressing start/stop or is already
+                                // pending for the next manual start.
+                                let can_restart = resume_mode != IsolationMode::Individual
                                     || enrollment_path().exists();
                                 if can_restart {
-                                    self.start_engine();
+                                    self.start_engine_with_mode(resume_mode);
                                     self.enrollment_status
                                         .push_str(" — engine restarted to apply");
                                 } else {

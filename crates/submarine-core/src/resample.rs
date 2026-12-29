@@ -68,7 +68,7 @@ impl StreamingLinearResampler {
 
         let removable = self.position.floor() as isize - 1;
         if removable > 0 {
-            let removable = removable as usize;
+            let removable = (removable as usize).min(self.pending.len().saturating_sub(1));
             self.pending.drain(..removable);
             self.position -= removable as f64;
         }
@@ -99,5 +99,14 @@ mod tests {
         let mut output = Vec::new();
         resampler.process(&input, &mut output);
         assert_eq!(output, input);
+    }
+
+    #[test]
+    fn high_rate_input_does_not_overdrain_pending_samples() {
+        let mut resampler = StreamingLinearResampler::new(96_000, 16_000);
+        let input = vec![0.25f32; 2048];
+        let mut output = Vec::new();
+        resampler.process(&input, &mut output);
+        assert!(output.len() > 300);
     }
 }

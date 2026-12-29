@@ -1095,6 +1095,9 @@ fn main() -> Result<()> {
     } else {
         None
     };
+    // At the lightest profile the overload advice cannot be "switch lighter"
+    // — there is nowhere to go — so the message must say what actually helps.
+    let already_lightest = matches!(profile, PerformanceProfile::Low);
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut streams = streams;
@@ -1261,10 +1264,17 @@ fn main() -> Result<()> {
                 load_windows += 1;
                 if load_windows >= 250 && load_ema > 0.7 && !load_warned {
                     load_warned = true;
-                    eprintln!(
-                        "warning: processing load is at {:.0}% of the frame budget; audio will glitch — switch to a lighter performance profile",
-                        load_ema * 100.0
-                    );
+                    if already_lightest {
+                        eprintln!(
+                            "warning: processing load is at {:.0}% of the frame budget; audio will glitch — already at the lightest profile; closing other applications may help",
+                            load_ema * 100.0
+                        );
+                    } else {
+                        eprintln!(
+                            "warning: processing load is at {:.0}% of the frame budget; audio will glitch — switch to a lighter performance profile",
+                            load_ema * 100.0
+                        );
+                    }
                 }
             }
             // Live windowed stats every ~2 s: the exit-time report is

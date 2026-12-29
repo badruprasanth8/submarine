@@ -63,7 +63,14 @@ struct Settings {
     input_device: Option<String>,
     start_with_computer: bool,
     minimize_to_tray: bool,
+    /// serde(default) so settings saved before this field existed still
+    /// load — otherwise an upgrade silently wipes the whole configuration.
+    #[serde(default = "default_enrichment")]
     enrichment: bool,
+}
+
+fn default_enrichment() -> bool {
+    true
 }
 
 impl Default for Settings {

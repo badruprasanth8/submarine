@@ -47,14 +47,17 @@ fn read_wav(path: &Path) -> Result<Vec<f32>> {
     }
     let mut out = Vec::new();
     match spec.sample_format {
-        hound::SampleFormat::Int if spec.bits_per_sample <= 16 => {
-            for s in reader.samples::<i16>() {
-                out.push((s? as f32) / 32768.0);
-            }
-        }
         hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err(anyhow!(
+                    "{} has unsupported integer bit depth {}",
+                    path.display(),
+                    spec.bits_per_sample
+                ));
+            }
+            let scale = (1i64 << (spec.bits_per_sample - 1)) as f32;
             for s in reader.samples::<i32>() {
-                out.push((s? as f32) / 2147483648.0);
+                out.push((s? as f32) / scale);
             }
         }
         hound::SampleFormat::Float => {
@@ -339,6 +342,32 @@ fn normalized_path(path: &Path) -> PathBuf {
 
 fn same_file_path(a: &Path, b: &Path) -> bool {
     normalized_path(a) == normalized_path(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_wavs_use_pcm_bit_depth_scaling() {
+        for (bits, raw, expected) in [(8u16, 64i32, 0.5f32), (24, 4_194_304, 0.5)] {
+            let path = std::env::temp_dir().join(format!("submarine-{bits}-bit-test.wav"));
+            {
+                let spec = hound::WavSpec {
+                    channels: 1,
+                    sample_rate: SR as u32,
+                    bits_per_sample: bits,
+                    sample_format: hound::SampleFormat::Int,
+                };
+                let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+                writer.write_sample(raw).unwrap();
+                writer.finalize().unwrap();
+            }
+            let samples = read_wav(&path).unwrap();
+            assert!((samples[0] - expected).abs() < 1e-6);
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn cpu_label() -> String {

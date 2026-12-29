@@ -60,7 +60,8 @@ fi
 cargo build --release -q -p submarine-live
 ./scripts/setup-linux-virtual-mic.sh >/dev/null
 rm -f live_test.log live_capture.raw live_capture.wav
-silence_wav=/tmp/submarine-live-silence.wav
+silence_wav="$(mktemp --suffix=.wav)"
+trap 'rm -f "$silence_wav"' EXIT
 python3 - "$seconds" "$silence_wav" <<'PY'
 import sys
 import wave

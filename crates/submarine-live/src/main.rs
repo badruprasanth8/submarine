@@ -364,6 +364,71 @@ impl InputCallbackStats {
     }
 }
 
+/// User-session virtual microphone provisioning through pactl, which works on
+/// both PulseAudio and PipeWire-pulse without administrator rights. The
+/// returned module ids are unloaded on clean shutdown; a hard kill leaves a
+/// harmless idle null sink that vanishes with the audio server.
+struct VirtualMic {
+    sink_module: Option<String>,
+    source_module: Option<String>,
+}
+
+impl VirtualMic {
+    fn create() -> Result<Self> {
+        let sink = std::process::Command::new("pactl")
+            .args([
+                "load-module",
+                "module-null-sink",
+                "sink_name=clearvoice_feed",
+                "sink_properties=device.description=Submarine_Processed",
+            ])
+            .output()?;
+        if !sink.status.success() {
+            return Err(anyhow!(
+                "pactl null-sink failed: {}",
+                String::from_utf8_lossy(&sink.stderr)
+            ));
+        }
+        let sink_module = String::from_utf8_lossy(&sink.stdout).trim().to_string();
+        let source = std::process::Command::new("pactl")
+            .args([
+                "load-module",
+                "module-virtual-source",
+                "source_name=clearvoice_microphone",
+                "master=clearvoice_feed.monitor",
+                "source_properties=device.description=Submarine_Microphone",
+            ])
+            .output()?;
+        if !source.status.success() {
+            // Best-effort cleanup of the sink before failing.
+            let _ = std::process::Command::new("pactl")
+                .args(["unload-module", &sink_module])
+                .output();
+            return Err(anyhow!(
+                "pactl virtual-source failed: {}",
+                String::from_utf8_lossy(&source.stderr)
+            ));
+        }
+        let source_module = String::from_utf8_lossy(&source.stdout).trim().to_string();
+        println!("virtual_microphone=clearvoice_microphone");
+        Ok(Self {
+            sink_module: Some(sink_module),
+            source_module: Some(source_module),
+        })
+    }
+
+    fn unload(&mut self) {
+        for module in [self.source_module.take(), self.sink_module.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = std::process::Command::new("pactl")
+                .args(["unload-module", &module])
+                .output();
+        }
+    }
+}
+
 fn build_output<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -528,6 +593,15 @@ fn main() -> Result<()> {
         }
     };
 
+    let mut virtual_mic = None;
+    let output_sink = if output_sink == "virtual" {
+        virtual_mic = Some(VirtualMic::create()?);
+        // Give the audio server a moment to publish the new devices.
+        thread::sleep(Duration::from_millis(300));
+        "clearvoice_feed"
+    } else {
+        output_sink
+    };
     if output_sink != "default" {
         unsafe { std::env::set_var("PULSE_SINK", output_sink) };
     }
@@ -798,6 +872,9 @@ fn main() -> Result<()> {
     stop.store(true, Ordering::Release);
     drop(input_stream);
     drop(output_stream);
+    if let Some(mic) = &mut virtual_mic {
+        mic.unload();
+    }
     let (
         stream,
         processed_samples,

@@ -117,7 +117,9 @@ impl Engine {
             // seconds=0: continuous mode, runs until stopped.
             .arg("0")
             .arg("default")
-            .arg("default")
+            // Production output: user-session virtual microphone that
+            // meeting apps select as their input.
+            .arg("virtual")
             .env("SUBMARINE_PROFILE", settings.profile.as_env())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
     IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
-    fit_enrollment_sample, read_wav, resolve_available_chunk_file, resolve_profile_plan, write_wav,
+    fit_enrollment_phrases, read_wav, resolve_available_chunk_file, resolve_profile_plan,
+    write_wav,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -173,7 +174,7 @@ fn main() -> Result<()> {
     let mut streams = Vec::new();
     for path in &enrollment_paths {
         let audio = read_wav(Path::new(path.trim()))?;
-        let sample = fit_enrollment_sample(&audio)?;
+        let sample = fit_enrollment_phrases(&audio)?;
         streams.push(IsolationStream::new(&mut model, &sample)?);
     }
     if streams.len() > 1 {

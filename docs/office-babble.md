@@ -147,3 +147,35 @@ The pitch-distance dependency suggests the model family's extraction is
 dominated by pitch cueing. Improving same-pitch separation likely requires
 timbre-discriminative training or spatial cues (a second microphone), both
 out of scope for the current model weights.
+
+
+## Multi-phrase enrollment (measured)
+
+Upstream's long-call mechanism: each enrollment phrase runs through the enroll
+graph on its own and the outputs concatenate along their time axes
+(enroll_n axis 1, k axis 3, v axis 2). The published chunk graphs freeze the
+conditioning shapes statically, but re-exporting the metadata with dynamic
+axes is enough — the patched graph loads, accepts concatenated conditioning,
+and produces finite correct output with no other surgery. submarine-core
+detects dynamic conditioning dims and enrolls up to five 3-second phrases when
+the model allows it, falling back to single-phrase behavior on the published
+static graphs.
+
+Measured here on the loud-office fixtures (x7-longcall, int8, dynamic-patched):
+
+| probe | 1 phrase | 5 phrases |
+|---|---|---|
+| same-pitch interferer attenuation | −6.5 dB | −6.5 dB |
+| low-pitch interferer attenuation | +21.2 dB | +21.6 dB |
+| target retention | +6.6 dB | +6.6 dB |
+
+Outputs differ sample-by-sample (max diff 0.021), so the concatenated
+conditioning is genuinely active — but it does not move the extraction
+boundary. The upstream +5.3 dB figure (32.3 to 37.6 dB) is median background
+suppression across long-call streams, which mostly measures cross-pitch
+babble and dropout robustness, not pitch-proximity selectivity; their dropped
+caller phrases count (7 to 1 of 199) is the real user-facing benefit. The
+same-pitch wall is architectural and enrollment-side improvements do not
+move it. Inference cost of 5-phrase conditioning measured p50 5.96 ms /
+p95 7.92 ms per 40 ms packet against ~4.3/5.1 ms single-phrase — affordable
+on desktop, material on the weakest hardware target.

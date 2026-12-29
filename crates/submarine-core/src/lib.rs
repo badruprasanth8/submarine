@@ -24,4 +24,6 @@ pub use gain::OutputGain;
 pub use hardware::{HardwareInfo, detect_hardware};
 pub use resample::{FixedInputSincResampler, FixedOutputSincResampler, StreamingLinearResampler};
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};
-pub use wav::{ENROLLMENT_SAMPLES, fit_enrollment_sample, read_wav, write_wav};
+pub use wav::{
+    ENROLLMENT_SAMPLES, fit_enrollment_phrases, fit_enrollment_sample, read_wav, write_wav,
+};

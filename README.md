@@ -18,6 +18,25 @@ Measured in the validation spike:
 
 These results are promising, not final product quality. Speech can still sound compressed/hollow and occasional artifacts remain.
 
+## Install (no admin required)
+
+Download the archive for your platform from a release (or CI artifact) and extract it anywhere you like — there is no installer, no driver, and no admin/root requirement on any platform:
+
+| Platform | Archive | Notes |
+|---|---|---|
+| Linux x64 | `submarine-linux-x64.tar.gz` | uses your user-session PulseAudio/PipeWire virtual microphone |
+| Windows x64 | `submarine-windows-x64.zip` | virtual-mic backend still in validation — see issue #8 |
+| macOS arm64 | `submarine-macos-arm64.tar.gz` | virtual-mic backend still in validation — see issue #9 |
+
+Then once per machine, fetch the model files (about 25 MB) into the package folder:
+
+```
+cd <extracted folder>
+./download-models.sh        # or download the four files manually on Windows
+```
+
+Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.
+
 ## Product principles
 
 1. **Independent implementation.** Hush AI is useful as a technical reference, but Submarine must not be a Hush fork, wrapper, or mostly Hush-derived product.

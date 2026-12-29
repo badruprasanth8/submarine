@@ -1,0 +1,18 @@
+{{ define "main" }}
+<section class="hero">
+  <h1>Submarine</h1>
+  <p class="tagline">Your voice, isolated. Real-time noise and voice suppression for loud offices — running entirely on your machine, light enough for a 2012 laptop.</p>
+  <div class="cta">
+    <a class="button primary" href="{{ .Site.Params.repo }}/releases">Download v0.1.0</a>
+    <a class="button" href="{{ "/docs/" | relURL }}">Read the docs</a>
+  </div>
+</section>
+<section class="features">
+  <div class="feature"><h3>Noise suppression</h3><p>Fans, traffic, HVAC hum — measured −20 to −27 dB, validated in CI on every commit.</p></div>
+  <div class="feature"><h3>Voice enrollment</h3><p>Enroll your voice like face unlock. Nearby voices at a different pitch are suppressed 20-40 dB.</p></div>
+  <div class="feature"><h3>Private by design</h3><p>No cloud, no telemetry. Voiceprints and call audio never leave your machine.</p></div>
+  <div class="feature"><h3>Lightweight</h3><p>Pure Rust, no Electron. ~100 MB memory, single-digit millisecond inference per frame.</p></div>
+  <div class="feature"><h3>Works with Zoom &amp; Teams</h3><p>Creates a virtual microphone any meeting app can select — no admin needed on Linux.</p></div>
+  <div class="feature"><h3>Honest measurements</h3><p>Every capability claim is backed by a measured number — including the limits.</p></div>
+</section>
+{{ end }}

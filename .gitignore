@@ -12,3 +12,8 @@ __pycache__/
 /validation-artifacts
 /scripts/webrtc-test/node_modules
 validation-real-speech/
+
+site/public/
+site/.hugo_build.lock
+site/resources/
+site/content/docs/

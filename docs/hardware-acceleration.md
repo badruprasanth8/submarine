@@ -128,3 +128,27 @@ balanced RTF 0.126, strong RTF 0.133. The benchmark matrix
 (`scripts/benchmark-matrix.sh`) runs all three profiles so every platform
 records its own evidence. The tray UI should expose exactly these three modes
 and never expose execution-provider details to users.
+
+## Student variant comparison (measured 2026-12-29)
+
+The published model family trades speed against extraction quality. Measured
+on the loud-office fixtures with identical single-phrase enrollment,
+int8 quantization, 1 thread, 40 ms packets:
+
+| variant | inference p50 | same-pitch interferer | low-pitch interferer | target retention |
+|---|---|---|---|---|
+| x7-longcall | ~4.3–5 ms | −6.5 dB (the wall) | +21.2 dB | +6.6 dB |
+| x11-fd48x3-h256 | ~2.9–3.7 ms | −6.5 dB (same wall) | +12.8 dB | +6.5 dB |
+
+x11 is the fastest published student that stays close on upstream WER, but
+"close" is word error rate — on extraction selectivity it gives up 8.4 dB of
+cross-pitch suppression against x7-longcall. Same-pitch extraction is
+identically bounded in both (the wall is architectural). Retention unchanged.
+
+Profile guidance: x7-longcall remains the right default at every profile on
+hardware that sustains it — the quality cost of x11 is real and the speed
+benefit only matters where x7 cannot keep up. If measurements on genuinely
+weak hardware (the 2012-class dual-core target) show x7-longcall missing the
+frame budget at the Low profile, x11 is the measured fallback: roughly 30%
+faster inference for 8.4 dB less cross-pitch suppression. Do not make that
+swap speculatively — the decision needs measurements on the actual hardware.

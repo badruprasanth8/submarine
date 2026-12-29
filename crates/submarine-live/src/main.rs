@@ -41,6 +41,7 @@ fn choose_config(
     device: &cpal::Device,
     input: bool,
     desired_rate: u32,
+    buffer_ms: usize,
 ) -> Result<(cpal::StreamConfig, SampleFormat)> {
     let configs: Vec<_> = if input {
         device.supported_input_configs()?.collect()
@@ -58,14 +59,33 @@ fn choose_config(
                 usize::from(config.sample_format() != SampleFormat::F32),
             )
         });
-    let chosen = if let Some(chosen) = chosen {
-        chosen.with_sample_rate(cpal::SampleRate(desired_rate))
+    let (chosen, supported_buffer) = if let Some(chosen) = chosen {
+        let supported_buffer = *chosen.buffer_size();
+        (
+            chosen.with_sample_rate(cpal::SampleRate(desired_rate)),
+            supported_buffer,
+        )
     } else if input {
-        device.default_input_config()?
+        (
+            device.default_input_config()?,
+            cpal::SupportedBufferSize::Unknown,
+        )
     } else {
-        device.default_output_config()?
+        (
+            device.default_output_config()?,
+            cpal::SupportedBufferSize::Unknown,
+        )
     };
-    Ok((chosen.config(), chosen.sample_format()))
+    let mut stream_config = chosen.config();
+    if buffer_ms > 0 {
+        let desired = (desired_rate as usize * buffer_ms / 1000).max(1) as u32;
+        let frames = match supported_buffer {
+            cpal::SupportedBufferSize::Range { min, max } => desired.clamp(min, max),
+            cpal::SupportedBufferSize::Unknown => desired,
+        };
+        stream_config.buffer_size = cpal::BufferSize::Fixed(frames);
+    }
+    Ok((stream_config, chosen.sample_format()))
 }
 
 fn build_input<T: SizedSample>(
@@ -187,7 +207,7 @@ fn main() -> Result<()> {
     let prefill_ms: usize = std::env::var("PREFILL_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(40);
+        .unwrap_or(frame_ms * 2);
 
     if input_source != "default" {
         unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
@@ -227,8 +247,18 @@ fn main() -> Result<()> {
         }
     };
 
-    let (input_config, input_format) = choose_config(&input_device, true, SAMPLE_RATE as u32)?;
-    let (output_config, output_format) = choose_config(&output_device, false, 48_000)?;
+    let input_buffer_ms: usize = std::env::var("INPUT_BUFFER_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(frame_ms);
+    let output_buffer_ms: usize = std::env::var("OUTPUT_BUFFER_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(frame_ms);
+    let (input_config, input_format) =
+        choose_config(&input_device, true, SAMPLE_RATE as u32, input_buffer_ms)?;
+    let (output_config, output_format) =
+        choose_config(&output_device, false, 48_000, output_buffer_ms)?;
     println!(
         "input={} {:?} format={:?}",
         input_device.name().unwrap_or_default(),

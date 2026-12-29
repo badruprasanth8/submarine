@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
@@ -203,6 +203,34 @@ fn pactl_source_is_bluetooth(source: Option<&str>) -> bool {
                 line.trim_start().starts_with("device.bus") && line.contains("bluetooth")
             })
     })
+}
+
+/// Name of the PulseAudio server default source, when resolvable.
+fn pactl_default_source_name() -> Option<String> {
+    let output = std::process::Command::new("pactl")
+        .args(["get-default-source"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if name.is_empty() { None } else { Some(name) }
+}
+
+/// First real capture source: not Submarine's own virtual devices and not a
+/// monitor port. Used to escape the feedback loop where the server default
+/// has become Submarine's virtual microphone — capturing that would loop
+/// processed silence back as input while the watchdog sees healthy callbacks.
+fn pactl_first_real_source() -> Option<String> {
+    let output = std::process::Command::new("pactl")
+        .args(["list", "short", "sources"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .find(|name| !name.contains("clearvoice") && !name.ends_with(".monitor"))
+        .map(str::to_string)
 }
 
 fn probe_stream_config(
@@ -423,6 +451,12 @@ impl InputCallbackStats {
 struct VirtualMic {
     sink_module: Option<String>,
     source_module: Option<String>,
+    /// Only the owning engine unloads: the ownership file in the runtime
+    /// directory carries the creator pid. A concurrent second engine must
+    /// never tear down the microphone the first engine's calls depend on,
+    /// while a restart after device loss claims ownership because the old
+    /// owner process is dead.
+    owned: bool,
 }
 
 impl VirtualMic {
@@ -471,16 +505,32 @@ impl VirtualMic {
         // stream must keep the same source alive rather than vanish with an
         // unload/reload cycle.
         if Self::existing() {
-            // Adopt the surviving modules but still discover their ids, so a
-            // later clean shutdown can unload them — only the device-loss
-            // path keeps them loaded for the next instance.
-            println!("virtual_microphone=clearvoice_microphone adopted=true");
+            let sink_module = Self::find_module("module-null-sink", "sink_name=clearvoice_feed");
+            let source_module =
+                Self::find_module("module-virtual-source", "source_name=clearvoice_microphone");
+            let owner = Self::read_owner();
+            let owner_alive = owner
+                .map(|(pid, _, _)| pid > 0 && Path::new(&format!("/proc/{pid}")).exists())
+                .unwrap_or(false);
+            if owner_alive {
+                // Another live engine owns these modules: use the microphone
+                // but never unload it — stopping this engine must not break
+                // the owner's active calls.
+                println!("virtual_microphone=clearvoice_microphone adopted=true owned=false");
+                return Ok(Self {
+                    sink_module,
+                    source_module,
+                    owned: false,
+                });
+            }
+            // Owner dead or file absent: claim the modules so a later clean
+            // shutdown unloads them exactly as if this process created them.
+            Self::write_owner(sink_module.as_deref(), source_module.as_deref());
+            println!("virtual_microphone=clearvoice_microphone adopted=true owned=true");
             return Ok(Self {
-                sink_module: Self::find_module("module-null-sink", "sink_name=clearvoice_feed"),
-                source_module: Self::find_module(
-                    "module-virtual-source",
-                    "source_name=clearvoice_microphone",
-                ),
+                sink_module,
+                source_module,
+                owned: true,
             });
         }
         let sink = std::process::Command::new("pactl")
@@ -519,13 +569,50 @@ impl VirtualMic {
         }
         let source_module = String::from_utf8_lossy(&source.stdout).trim().to_string();
         println!("virtual_microphone=clearvoice_microphone");
+        Self::write_owner(Some(&sink_module), Some(&source_module));
         Ok(Self {
             sink_module: Some(sink_module),
             source_module: Some(source_module),
+            owned: true,
         })
     }
 
+    fn ownership_path() -> PathBuf {
+        let base = std::env::var("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/tmp"));
+        // XDG_RUNTIME_DIR is already per-user; the /tmp fallback keys on the
+        // login name so two users never share an ownership file.
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "unknown".to_string());
+        base.join(format!("submarine-vmic-owner-{user}"))
+    }
+
+    /// Returns (pid, sink module id, source module id) when parseable.
+    fn read_owner() -> Option<(u32, Option<String>, Option<String>)> {
+        let content = std::fs::read_to_string(Self::ownership_path()).ok()?;
+        let mut fields = content.split_whitespace();
+        let pid = fields.next()?.parse().ok()?;
+        let module = |f: Option<&str>| f.filter(|s| *s != "-").map(str::to_string);
+        Some((pid, module(fields.next()), module(fields.next())))
+    }
+
+    fn write_owner(sink: Option<&str>, source: Option<&str>) {
+        let content = format!(
+            "{} {} {}",
+            std::process::id(),
+            sink.unwrap_or("-"),
+            source.unwrap_or("-")
+        );
+        let _ = std::fs::write(Self::ownership_path(), content);
+    }
+
     fn unload(&mut self) {
+        if !self.owned {
+            return;
+        }
+        let _ = std::fs::remove_file(Self::ownership_path());
         for module in [self.source_module.take(), self.sink_module.take()]
             .into_iter()
             .flatten()
@@ -746,6 +833,31 @@ fn main() -> Result<()> {
              bandwidth and badly degrade voice isolation; a wired or USB mic is strongly \
              recommended"
         );
+    }
+
+    // Feedback-loop guard: after a supervised restart the server default
+    // source can be Submarine's own virtual microphone (newest source wins
+    // on several servers). Capturing it loops processed output back as
+    // input and the watchdog never fires because callbacks look healthy.
+    let mut input_source = input_source;
+    if input_device_name == "pulse" && input_source == "default" {
+        let default_name = pactl_default_source_name().unwrap_or_default();
+        if default_name.contains("clearvoice") {
+            match pactl_first_real_source() {
+                Some(real) => {
+                    eprintln!(
+                        "warning: default source '{default_name}' is Submarine's own output, capturing '{real}' instead"
+                    );
+                    unsafe { std::env::set_var("PULSE_SOURCE", &real) };
+                    input_source = Box::leak(real.into_boxed_str());
+                }
+                None => {
+                    eprintln!(
+                        "warning: no non-Submarine capture source available; input may be silent"
+                    );
+                }
+            }
+        }
     }
 
     let mut virtual_mic = None;

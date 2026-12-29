@@ -72,6 +72,11 @@ struct Settings {
     /// load — otherwise an upgrade silently wipes the whole configuration.
     #[serde(default = "default_enrichment")]
     enrichment: bool,
+    /// Whether the engine should be running. Persisted so a relaunch —
+    /// above all the start-with-computer launch — restores the state the
+    /// user left the app in instead of always booting silent.
+    #[serde(default)]
+    engine_enabled: bool,
 }
 
 fn default_enrichment() -> bool {
@@ -88,6 +93,7 @@ impl Default for Settings {
             start_with_computer: false,
             minimize_to_tray: true,
             enrichment: true,
+            engine_enabled: false,
         }
     }
 }
@@ -307,7 +313,7 @@ impl SubmarineApp {
         style.spacing.indent = 20.0;
         cc.egui_ctx.set_style(style);
 
-        Self {
+        let mut app = Self {
             settings: Settings::load(),
             engine: None,
             engine_mode: None,
@@ -339,7 +345,14 @@ impl SubmarineApp {
             window_visible: true,
             quitting: false,
             tray_synced: (false, true),
+        };
+        // Restore the engine state the user left the app in: with
+        // start-with-computer enabled this is what makes the microphone
+        // actually live after a reboot, Krisp-style, with no click needed.
+        if app.settings.engine_enabled {
+            app.start_engine();
         }
+        app
     }
 
     fn start_engine(&mut self) {
@@ -357,6 +370,10 @@ impl SubmarineApp {
                 self.engine = Some(engine);
                 self.engine_mode = Some(mode);
                 self.device_state = "starting".to_string();
+                if !self.settings.engine_enabled {
+                    self.settings.engine_enabled = true;
+                    self.settings.save();
+                }
             }
             Err(error) => {
                 self.engine_log.push(format!("start failed: {error}"));
@@ -385,6 +402,10 @@ impl SubmarineApp {
     fn stop_engine(&mut self) {
         self.user_stopped = true;
         self.next_restart_at = None;
+        if self.settings.engine_enabled {
+            self.settings.engine_enabled = false;
+            self.settings.save();
+        }
         // A manual stop abandons the run the overload warning belonged to;
         // carrying the pending stepdown into a future engine would restart
         // and downgrade it without any fresh evidence of overload.

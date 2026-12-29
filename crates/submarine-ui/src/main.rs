@@ -209,6 +209,8 @@ struct SubmarineApp {
     restart_attempts: u32,
     next_restart_at: Option<std::time::Instant>,
     user_stopped: bool,
+    /// Some(step) while the first-run onboarding wizard is active.
+    wizard_step: Option<u8>,
 }
 
 impl SubmarineApp {
@@ -229,6 +231,13 @@ impl SubmarineApp {
             restart_attempts: 0,
             next_restart_at: None,
             user_stopped: true,
+            // First run = no enrollment recording yet: guide the user through
+            // device choice and voice enrollment before anything else.
+            wizard_step: if enrollment_path().exists() {
+                None
+            } else {
+                Some(0)
+            },
         }
     }
 
@@ -477,12 +486,151 @@ fn enumerate_input_devices() -> Vec<String> {
     names
 }
 
+impl SubmarineApp {
+    /// First-run onboarding: welcome → input device → voice enrollment → done.
+    /// Deliberately linear and minimal, like the face-enrollment flow on
+    /// phones: one decision per screen.
+    fn render_wizard(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| self.render_wizard_body(ui));
+    }
+
+    fn render_wizard_body(&mut self, ui: &mut egui::Ui) {
+        let step = self.wizard_step.unwrap_or(0);
+        ui.add_space(30.0);
+        ui.heading(match step {
+            0 => "Welcome to Submarine",
+            1 => "Choose your microphone",
+            2 => "Enroll your voice",
+            _ => "You're all set",
+        });
+        ui.add_space(12.0);
+        match step {
+            0 => {
+                ui.label(
+                    "Submarine isolates your voice from office noise and other \
+                     people's voices in real time, and gives meeting apps a clean \
+                     virtual microphone.",
+                );
+                ui.add_space(8.0);
+                ui.label("Setup takes about a minute.");
+                ui.add_space(16.0);
+                if ui.button("Get started").clicked() {
+                    self.wizard_step = Some(1);
+                }
+                if ui.button("Skip setup").clicked() {
+                    self.wizard_step = None;
+                }
+            }
+            1 => {
+                ui.label("Pick the microphone you use for calls:");
+                ui.add_space(6.0);
+                let mut selection = self.settings.input_device.clone();
+                for device in self.devices.clone() {
+                    let selected = selection.as_deref() == Some(device.as_str());
+                    if ui.selectable_label(selected, &device).clicked() {
+                        selection = Some(device);
+                    }
+                }
+                if ui
+                    .selectable_label(selection.is_none(), "system default")
+                    .clicked()
+                {
+                    selection = None;
+                }
+                if selection != self.settings.input_device {
+                    self.settings.input_device = selection;
+                    self.settings.save();
+                }
+                ui.add_space(16.0);
+                if ui.button("Continue").clicked() {
+                    self.wizard_step = Some(2);
+                }
+            }
+            2 => {
+                ui.label(
+                    "Record about 5 seconds of your natural speaking voice. \
+                     Submarine learns what you sound like — like face unlock, \
+                     but for your voice. The recording never leaves this device.",
+                );
+                ui.add_space(10.0);
+                let recording = self.recorder.is_some();
+                let label = if recording {
+                    "Stop and save"
+                } else {
+                    "Start recording"
+                };
+                if ui.button(label).clicked() {
+                    if recording {
+                        if let Some(recorder) = self.recorder.take() {
+                            drop(recorder.stream);
+                            let recorded = recorder
+                                .samples
+                                .lock()
+                                .map(|s| s.clone())
+                                .unwrap_or_default();
+                            let seconds = recorded.len() as f32 / recorder.source_rate as f32;
+                            let samples = resample_to_16k(&recorded, recorder.source_rate);
+                            self.enrollment_status = if seconds < 3.0 {
+                                format!("too short ({seconds:.1}s) — speak for at least 3 s")
+                            } else {
+                                match write_wav16(&enrollment_path(), &samples) {
+                                    Ok(()) => {
+                                        self.wizard_step = Some(3);
+                                        format!("enrolled ({seconds:.1}s)")
+                                    }
+                                    Err(error) => format!("save failed: {error}"),
+                                }
+                            };
+                        }
+                    } else {
+                        match start_enrollment_recording(self.settings.input_device.as_deref()) {
+                            Ok(recorder) => {
+                                self.recorder = Some(recorder);
+                                self.enrollment_status = "recording… speak naturally".to_string();
+                            }
+                            Err(error) => {
+                                self.enrollment_status = format!("record failed: {error}");
+                            }
+                        }
+                    }
+                }
+                ui.label(&self.enrollment_status);
+                ui.add_space(8.0);
+                if ui.button("Skip for now").clicked() {
+                    // Dropping the recorder stops the microphone stream —
+                    // skipping must not leave audio buffering in the background.
+                    self.recorder = None;
+                    self.wizard_step = None;
+                }
+            }
+            _ => {
+                ui.label(
+                    "Voice enrolled. Start the engine and select \
+                     'Submarine Microphone' as your mic in Zoom or Teams.",
+                );
+                ui.add_space(16.0);
+                if ui.button("Finish and start engine").clicked() {
+                    self.wizard_step = None;
+                    self.start_engine();
+                }
+                if ui.button("Finish").clicked() {
+                    self.wizard_step = None;
+                }
+            }
+        }
+    }
+}
+
 impl eframe::App for SubmarineApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_engine_events();
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.wizard_step.is_some() {
+                self.render_wizard(ui);
+                return;
+            }
             ui.heading("Submarine");
             ui.label("Real-time voice isolation for calls");
             ui.add_space(8.0);

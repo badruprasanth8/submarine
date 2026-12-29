@@ -1717,6 +1717,18 @@ impl SubmarineApp {
                      Submarine learns what you sound like — like face unlock, \
                      but for your voice. The recording never leaves this device.",
                 );
+                ui.add_space(6.0);
+                // Measured in docs/office-babble.md: noise baked into the
+                // enrollment costs ~4 dB of suppression on the interferers
+                // the model otherwise handles, and spectral cleanup of the
+                // recording makes it worse, so the quiet moment matters.
+                ui.label(
+                    egui::RichText::new(
+                        "Best results in a quiet moment — noise in the recording \
+                         weakens the isolation learned from it.",
+                    )
+                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                );
                 ui.add_space(10.0);
                 let recording = self.recorder.is_some();
                 let label = if recording {
@@ -2068,6 +2080,13 @@ impl eframe::App for SubmarineApp {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.label(egui::RichText::new("Voice enrollment").strong().size(16.0));
+                ui.label(
+                    egui::RichText::new(
+                        "best results in a quiet moment — noise in the recording weakens the isolation",
+                    )
+                    .small()
+                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                );
                 ui.horizontal(|ui| {
                     let recording = self.recorder.is_some();
                     let label = if recording {

@@ -297,16 +297,14 @@ impl OutputStats {
 /// callbacks so plateaus spanning input buffers are not split, and channels
 /// are tracked independently so interleaving cannot break flat runs.
 struct ClippingDetector {
-    prev1: Vec<f32>,
-    prev2: Vec<f32>,
+    prev: Vec<f32>,
     runs: Vec<u32>,
 }
 
 impl ClippingDetector {
     fn new(channels: usize) -> Self {
         Self {
-            prev1: vec![0.0; channels],
-            prev2: vec![0.0; channels],
+            prev: vec![0.0; channels],
             runs: vec![0; channels],
         }
     }
@@ -321,18 +319,22 @@ impl ClippingDetector {
             for (channel, sample) in frame.iter().enumerate() {
                 let value = f32::from_sample(*sample);
                 let magnitude = value.abs();
+                // Two clipping signatures, counted disjointly: brief spikes
+                // reaching full scale are counted individually, while
+                // attenuated clipping appears as sustained flat plateaus at a
+                // hot level. Saturated samples reset plateau runs, so a sample
+                // can never be counted by both rules.
                 if magnitude >= 0.999 {
                     clipped += 1;
                     self.runs[channel] = 0;
                 } else {
-                    let flat = (value - self.prev1[channel]).abs() < 1e-4
-                        && (self.prev1[channel] - self.prev2[channel]).abs() < 1e-4;
-                    if flat && magnitude > 0.4 {
+                    let flat = (value - self.prev[channel]).abs() < 1e-4 && magnitude > 0.4;
+                    if flat {
                         self.runs[channel] += 1;
                         if self.runs[channel] == 3 {
-                            // Count the whole confirmed plateau, including the
-                            // samples that established it.
-                            clipped += 5;
+                            // Plateau confirmed: count it plus its two
+                            // establishing samples, none previously counted.
+                            clipped += 3;
                         } else if self.runs[channel] > 3 {
                             clipped += 1;
                         }
@@ -340,8 +342,7 @@ impl ClippingDetector {
                         self.runs[channel] = 0;
                     }
                 }
-                self.prev2[channel] = self.prev1[channel];
-                self.prev1[channel] = value;
+                self.prev[channel] = value;
             }
         }
         clipped

@@ -6,6 +6,8 @@
 benchmark_output.wav
 benchmark_time.txt
 live_test.log
+webrtc_live_test.log
 __pycache__/
 /validation-audio
 /validation-artifacts
+/scripts/webrtc-test/node_modules

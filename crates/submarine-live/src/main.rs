@@ -796,6 +796,27 @@ fn main() -> Result<()> {
         .map(String::as_str)
         .unwrap_or("fake_mic_feed.monitor");
     let output_sink = args.get(4).map(String::as_str).unwrap_or("clearvoice_feed");
+
+    // Input route validation and the PULSE_SOURCE override happen before any
+    // cpal/PulseAudio threads exist: mutating the process environment while
+    // audio threads are live is undefined behavior because C libraries call
+    // getenv without synchronization. A saved route that no longer exists —
+    // the unplugged-headset restart path — must not brick capture: PulseAudio
+    // would either fail the stream or silently capture nothing while the
+    // watchdog sees healthy callbacks. Validate against the server's actual
+    // source list and fall back to the default the way the cpal-name path
+    // already does.
+    let input_source = if input_source != "default" && !pactl_source_exists(input_source) {
+        eprintln!(
+            "warning: input route '{input_source}' not found, falling back to system default"
+        );
+        "default"
+    } else {
+        input_source
+    };
+    if input_source != "default" {
+        unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
+    }
     let hardware = detect_hardware();
     let profile = std::env::var("SUBMARINE_PROFILE")
         .ok()
@@ -812,22 +833,6 @@ fn main() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(frame_ms * 2);
 
-    // A saved route that no longer exists — the unplugged-headset restart
-    // path — must not brick capture: PulseAudio would either fail the stream
-    // or silently capture nothing while the watchdog sees healthy callbacks.
-    // Validate against the server's actual source list and fall back to the
-    // default the way the cpal-name path already does.
-    let input_source = if input_source != "default" && !pactl_source_exists(input_source) {
-        eprintln!(
-            "warning: input route '{input_source}' not found, falling back to system default"
-        );
-        "default"
-    } else {
-        input_source
-    };
-    if input_source != "default" {
-        unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
-    }
     let host = cpal::default_host();
     let requested_input = std::env::var("SUBMARINE_INPUT_DEVICE")
         .ok()

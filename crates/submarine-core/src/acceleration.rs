@@ -323,7 +323,10 @@ mod profile_tests {
 
     #[test]
     fn profile_parsing_accepts_documented_names() {
-        assert_eq!(PerformanceProfile::parse("low"), Some(PerformanceProfile::Low));
+        assert_eq!(
+            PerformanceProfile::parse("low"),
+            Some(PerformanceProfile::Low)
+        );
         assert_eq!(
             PerformanceProfile::parse("Balanced"),
             Some(PerformanceProfile::Balanced)

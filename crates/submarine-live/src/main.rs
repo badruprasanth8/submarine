@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    FixedOutputSincResampler, IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware,
-    PerformanceProfile, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
+    FixedOutputSincResampler, IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock,
+    detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
     resolve_profile_plan,
 };
 

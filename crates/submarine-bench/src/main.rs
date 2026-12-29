@@ -2,9 +2,8 @@ use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
-    IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
-    PerformanceProfile, resolve_available_chunk_file,
-    resolve_profile_plan, write_wav,
+    IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
+    fit_enrollment_sample, read_wav, resolve_available_chunk_file, resolve_profile_plan, write_wav,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {

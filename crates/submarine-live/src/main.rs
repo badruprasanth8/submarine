@@ -1152,6 +1152,10 @@ fn main() -> Result<()> {
             / 1000;
 
         let mut load_ema = -1.0f64;
+        let mut stage_input_resample = std::time::Duration::ZERO;
+        let mut stage_inference = std::time::Duration::ZERO;
+        let mut stage_output_resample = std::time::Duration::ZERO;
+        let mut stage_frames: u64 = 0;
         let mut load_windows = 0u64;
         let mut load_warned = false;
         while !worker_stop.load(Ordering::Acquire) {
@@ -1186,7 +1190,9 @@ fn main() -> Result<()> {
             chunk.commit_all();
 
             converted.clear();
+            let input_resample_started = Instant::now();
             input_resampler.process(&input_scratch, &mut converted)?;
+            stage_input_resample += input_resample_started.elapsed();
             frame_input.extend_from_slice(&converted);
 
             while frame_input.len() >= frame {
@@ -1203,6 +1209,7 @@ fn main() -> Result<()> {
                 } else {
                     None
                 };
+                let inference_started = Instant::now();
                 for stream in &mut streams {
                     let model_ref = model
                         .as_mut()
@@ -1227,7 +1234,10 @@ fn main() -> Result<()> {
                     enrich.process(&mut rendered);
                 }
                 rendered_output.clear();
+                stage_inference += inference_started.elapsed();
+                let output_resample_started = Instant::now();
                 output_resampler.process(&rendered, &mut rendered_output)?;
+                stage_output_resample += output_resample_started.elapsed();
                 gain.apply(&mut rendered_output);
                 for &sample in &rendered_output {
                     output_sumsq += (sample as f64) * (sample as f64);
@@ -1262,6 +1272,7 @@ fn main() -> Result<()> {
                     0.95 * load_ema + 0.05 * cost
                 };
                 load_windows += 1;
+                stage_frames += 1;
                 if load_windows >= 250 && load_ema > 0.7 && !load_warned {
                     load_warned = true;
                     if already_lightest {
@@ -1294,6 +1305,19 @@ fn main() -> Result<()> {
                 };
                 let rms_dbfs = 20.0 * windowed_rms.max(1e-9).log10();
                 println!("input_rms_dbfs={rms_dbfs:.1}");
+                if stage_frames > 0 {
+                    let frames_f = stage_frames as f64;
+                    println!(
+                        "stage_ms input_resample={:.2} inference={:.2} output_resample={:.2}",
+                        stage_input_resample.as_secs_f64() * 1000.0 / frames_f,
+                        stage_inference.as_secs_f64() * 1000.0 / frames_f,
+                        stage_output_resample.as_secs_f64() * 1000.0 / frames_f,
+                    );
+                    stage_input_resample = std::time::Duration::ZERO;
+                    stage_inference = std::time::Duration::ZERO;
+                    stage_output_resample = std::time::Duration::ZERO;
+                    stage_frames = 0;
+                }
                 let delta_out_samples = output_samples - stats_out_samples;
                 let delta_out_sumsq = output_sumsq - stats_out_sumsq;
                 stats_out_samples = output_samples;

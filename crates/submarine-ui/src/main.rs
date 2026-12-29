@@ -8,6 +8,7 @@
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -219,6 +220,9 @@ struct SubmarineApp {
     tray_state: Option<Arc<Mutex<TrayState>>>,
     tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
     window_visible: bool,
+    /// Set by the tray Quit command so the close interceptor does not
+    /// swallow the shutdown it itself requested.
+    quitting: bool,
     /// Last state pushed to the tray, so `update` only fires on change.
     tray_synced: (bool, bool),
 }
@@ -257,6 +261,7 @@ impl SubmarineApp {
             tray_state,
             tray_handle,
             window_visible: true,
+            quitting: false,
             tray_synced: (false, true),
         }
     }
@@ -328,9 +333,12 @@ impl SubmarineApp {
             match command {
                 TrayCommand::ToggleWindow => {
                     self.window_visible = !self.window_visible;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
                     if self.window_visible {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    } else {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                     }
                 }
                 TrayCommand::ToggleEngine => {
@@ -342,6 +350,7 @@ impl SubmarineApp {
                 }
                 TrayCommand::Quit => {
                     self.stop_engine();
+                    self.quitting = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -697,10 +706,19 @@ impl eframe::App for SubmarineApp {
         // menu's Quit is the real exit. Without a tray watcher the close
         // falls through to a normal quit, otherwise the app would become
         // unreachable.
-        if self.tray_handle.is_some() && ctx.input(|i| i.viewport().close_requested()) {
+        let tray_present = self
+            .tray_state
+            .as_ref()
+            .and_then(|state| state.lock().ok())
+            .map(|state| state.available.load(Ordering::Acquire))
+            .unwrap_or(false);
+        if !self.quitting && tray_present && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.window_visible = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            // Minimized works on both X11 and native Wayland; Visible(false)
+            // is a no-op on Wayland, which would cancel the close without
+            // hiding anything.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
         self.pump_engine_events();
         self.handle_tray_commands(ctx);

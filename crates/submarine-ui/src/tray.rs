@@ -4,6 +4,7 @@
 //! Linux. On desktops without a StatusNotifierItem watcher the tray simply
 //! never appears and the windowed app keeps working.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +23,10 @@ pub enum TrayCommand {
 pub struct TrayState {
     pub engine_running: bool,
     pub window_visible: bool,
+    /// Whether a StatusNotifierItem host actually presents the tray. Close-
+    /// to-tray is only safe while this is true — `assume_sni_available`
+    /// means the handle exists even when nothing displays the icon.
+    pub available: AtomicBool,
 }
 
 pub struct SubmarineTray {
@@ -42,6 +47,21 @@ impl ksni::Tray for SubmarineTray {
         // Theme icon available on essentially every freedesktop icon theme;
         // a custom branded icon is cosmetic follow-up, not a blocker.
         "audio-input-microphone".into()
+    }
+
+    fn tray_available(&self) {
+        if let Ok(state) = self.state.lock() {
+            state.available.store(true, Ordering::Release);
+        }
+    }
+
+    fn tray_unavailable(&self, _reason: ksni::Error) -> bool {
+        if let Ok(state) = self.state.lock() {
+            state.available.store(false, Ordering::Release);
+        }
+        // Keep the service alive: the watcher may appear later (login
+        // ordering), and the windowed app is the primary interface anyway.
+        true
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -108,6 +128,7 @@ pub fn spawn_tray(
     let state = Arc::new(Mutex::new(TrayState {
         engine_running: false,
         window_visible: true,
+        available: AtomicBool::new(false),
     }));
     let tray = SubmarineTray {
         commands,

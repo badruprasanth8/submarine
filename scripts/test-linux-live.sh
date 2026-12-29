@@ -85,6 +85,10 @@ for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_B
     env_args+=("$variable=${!variable}")
   fi
 done
+timeout "$((seconds + 2))s" parec --raw --format=s16le --rate=48000 --channels=1 \
+  -d clearvoice_microphone >/dev/null 2>/dev/null &
+clock_consumer_pid=$!
+
 env "${env_args[@]}" ./target/release/submarine-live "$enrollment" "$seconds" \
   fake_mic_feed.monitor clearvoice_feed >live_test.log 2>&1 &
 live_pid=$!
@@ -114,6 +118,8 @@ PULSE_SINK=fake_mic_feed paplay "$input_wav" >/dev/null 2>&1 || true
 wait "$record_pid" || true
 live_status=0
 wait "$live_pid" || live_status=$?
+kill "$clock_consumer_pid" 2>/dev/null || true
+wait "$clock_consumer_pid" 2>/dev/null || true
 if ((live_status != 0)); then
   cat live_test.log >&2
   echo "submarine-live failed with status $live_status" >&2

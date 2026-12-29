@@ -1,0 +1,17 @@
+{
+  "Results": [
+    {
+      "Target": "Cargo.lock",
+      "Type": "cargo",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "RUSTSEC-2099-0001",
+          "PkgName": "fixture-crate",
+          "InstalledVersion": "1.0.0",
+          "FixedVersion": "1.2.3",
+          "Severity": "CRITICAL"
+        }
+      ]
+    }
+  ]
+}

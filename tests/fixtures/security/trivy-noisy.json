@@ -1,0 +1,14 @@
+{
+  "Results": [
+    {
+      "Target": "Cargo.lock",
+      "Type": "cargo",
+      "Vulnerabilities": [
+        {"VulnerabilityID": "LOW-1", "PkgName": "low-crate", "FixedVersion": "2.0.0", "Severity": "LOW"},
+        {"VulnerabilityID": "HIGH-UNFIXED", "PkgName": "old-crate", "FixedVersion": "", "Severity": "HIGH"}
+      ],
+      "Misconfigurations": [{"ID": "AVD-TEST", "Severity": "HIGH"}],
+      "Secrets": [{"RuleID": "test-secret", "Severity": "CRITICAL"}]
+    }
+  ]
+}

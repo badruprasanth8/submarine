@@ -1,0 +1,4 @@
+[advisories]
+# Keep the gate actionable: only advisories with an explicit HIGH or CRITICAL
+# CVSS rating enter the failure policy. Informational warnings remain visible.
+severity_threshold = "high"

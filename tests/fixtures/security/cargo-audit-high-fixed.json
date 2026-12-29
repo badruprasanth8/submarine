@@ -1,0 +1,13 @@
+{
+  "database": {"last-commit": "0123456789abcdef"},
+  "vulnerabilities": {
+    "found": true,
+    "count": 1,
+    "list": [
+      {
+        "advisory": {"id": "RUSTSEC-2099-0001", "package": "fixture-crate"},
+        "versions": {"patched": [">= 1.2.3"]}
+      }
+    ]
+  }
+}

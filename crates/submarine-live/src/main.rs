@@ -164,13 +164,15 @@ fn probe_typed_stream<T: SizedSample>(
 /// "pulse" wrapper device.
 fn bluetooth_name_hint(name: &str) -> bool {
     let lowered = name.to_lowercase();
-    lowered.contains("bluez")
-        || lowered.contains("bluetooth")
-        || lowered.contains("airpods")
-        || lowered.contains("headset")
+    // 'headset' is deliberately absent: wired USB headsets carry it in their
+    // names just as often, and false warnings tell users to switch to the
+    // wired microphone they already use.
+    lowered.contains("bluez") || lowered.contains("bluetooth") || lowered.contains("airpods")
 }
 
-fn pactl_default_source_is_bluetooth() -> bool {
+/// Checks the PulseAudio `device.bus` property of one source; `None` checks
+/// the server default source. pactl prints property values quoted.
+fn pactl_source_is_bluetooth(source: Option<&str>) -> bool {
     let run = |args: &[&str]| {
         std::process::Command::new("pactl")
             .args(args)
@@ -179,18 +181,27 @@ fn pactl_default_source_is_bluetooth() -> bool {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
     };
-    let Some(default) = run(&["get-default-source"]) else {
-        return false;
+    let name = match source {
+        Some(name) => name.to_string(),
+        None => {
+            let Some(default) = run(&["get-default-source"]) else {
+                return false;
+            };
+            let default = default.trim().to_string();
+            if default.is_empty() {
+                return false;
+            }
+            default
+        }
     };
-    let default = default.trim().to_string();
-    if default.is_empty() {
-        return false;
-    }
     let Some(listing) = run(&["list", "sources"]) else {
         return false;
     };
     listing.split("Source #").any(|block| {
-        block.contains(&format!("Name: {default}")) && block.contains("device.bus = bluetooth")
+        block.contains(&format!("Name: {name}"))
+            && block.lines().any(|line| {
+                line.trim_start().starts_with("device.bus") && line.contains("bluetooth")
+            })
     })
 }
 
@@ -635,8 +646,19 @@ fn main() -> Result<()> {
     };
 
     let input_device_name = input_device.name().unwrap_or_default();
+    // For pulse capture the checked source is the explicit route when one is
+    // given, otherwise the server default.
+    let pulse_source = if input_device_name == "pulse" {
+        if input_source == "default" {
+            None
+        } else {
+            Some(input_source)
+        }
+    } else {
+        None
+    };
     let bluetooth_detected = bluetooth_name_hint(&input_device_name)
-        || (input_device_name == "pulse" && pactl_default_source_is_bluetooth());
+        || (input_device_name == "pulse" && pactl_source_is_bluetooth(pulse_source));
     println!(
         "input_device_name={} input_bluetooth_detected={}",
         input_device_name,

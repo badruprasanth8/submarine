@@ -78,7 +78,7 @@ fn choose_config(
     };
     let mut stream_config = chosen.config();
     if buffer_ms > 0 {
-        let desired = (desired_rate as usize * buffer_ms / 1000).max(1) as u32;
+        let desired = (stream_config.sample_rate.0 as usize * buffer_ms / 1000).max(1) as u32;
         let frames = match supported_buffer {
             cpal::SupportedBufferSize::Range { min, max } => desired.clamp(min, max),
             cpal::SupportedBufferSize::Unknown => desired,

@@ -11,6 +11,8 @@ use submarine_core::{
     fit_enrollment_sample, read_wav, recommend_runtime_plan, resolve_available_chunk_file,
 };
 
+const MAX_DRIFT_CORRECTION_PPM: f64 = 5_000.0;
+
 struct QueueDrift {
     target_seconds: f64,
     filtered_error: f64,
@@ -37,8 +39,9 @@ impl QueueDrift {
         let alpha = elapsed_seconds / (2.0 + elapsed_seconds);
         self.filtered_error += alpha * (error - self.filtered_error);
         self.integral_ppm = (self.integral_ppm + 700.0 * self.filtered_error * elapsed_seconds)
-            .clamp(-1000.0, 1000.0);
-        let desired = (50_000.0 * self.filtered_error + self.integral_ppm).clamp(-1000.0, 1000.0);
+            .clamp(-MAX_DRIFT_CORRECTION_PPM, MAX_DRIFT_CORRECTION_PPM);
+        let desired = (50_000.0 * self.filtered_error + self.integral_ppm)
+            .clamp(-MAX_DRIFT_CORRECTION_PPM, MAX_DRIFT_CORRECTION_PPM);
         let limit = (100.0 * elapsed_seconds).max(0.1);
         self.correction_ppm += (desired - self.correction_ppm).clamp(-limit, limit);
         self.correction_ppm
@@ -641,7 +644,7 @@ mod tests {
     fn drift_controller_tracks_realistic_clock_skew() {
         let rate = 48_000u32;
         let target_samples = 2_400usize;
-        for skew_ppm in [-400.0, 400.0] {
+        for skew_ppm in [-1_200.0, -400.0, 400.0, 1_200.0] {
             let mut controller = QueueDrift::new(target_samples, rate);
             let mut queued_seconds = target_samples as f64 / rate as f64;
             for _ in 0..15_000 {

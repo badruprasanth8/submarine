@@ -205,6 +205,9 @@ impl Drop for Engine {
 struct SubmarineApp {
     settings: Settings,
     engine: Option<Engine>,
+    /// Mode the running engine was started with — the settings dropdown can
+    /// change afterwards, and deletion decisions must follow the engine.
+    engine_mode: Option<IsolationMode>,
     engine_log: Vec<String>,
     device_state: String,
     input_warnings: String,
@@ -237,6 +240,7 @@ impl SubmarineApp {
         Self {
             settings: Settings::load(),
             engine: None,
+            engine_mode: None,
             engine_log: Vec::new(),
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
@@ -273,6 +277,7 @@ impl SubmarineApp {
         match Engine::start(&self.settings) {
             Ok(engine) => {
                 self.engine = Some(engine);
+                self.engine_mode = Some(self.settings.mode);
                 self.device_state = "starting".to_string();
             }
             Err(error) => {
@@ -305,6 +310,7 @@ impl SubmarineApp {
         if let Some(mut engine) = self.engine.take() {
             engine.stop();
         }
+        self.engine_mode = None;
         self.device_state = "stopped".to_string();
     }
 
@@ -935,7 +941,13 @@ impl eframe::App for SubmarineApp {
                             // all, and Individual mode only loads the primary
                             // enrollment, so restarting there would interrupt
                             // the call's virtual microphone for nothing.
-                            let in_use = match self.settings.mode {
+                            // The running engine's mode decides, not the
+                            // dropdown: switching modes does not reconfigure
+                            // a live engine, so a Group engine keeps passing
+                            // deleted secondaries even after the user selects
+                            // Individual in the UI.
+                            let active_mode = self.engine_mode.unwrap_or(self.settings.mode);
+                            let in_use = match active_mode {
                                 IsolationMode::GroupNoFilter => false,
                                 IsolationMode::Group => true,
                                 IsolationMode::Individual => path == enrollment_path(),

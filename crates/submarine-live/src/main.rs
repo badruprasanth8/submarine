@@ -1095,6 +1095,10 @@ fn main() -> Result<()> {
         let mut stats_sumsq = 0.0f64;
         let mut stats_callbacks = 0u64;
         let mut stats_clipped = 0u64;
+        let mut output_sumsq = 0.0f64;
+        let mut output_samples = 0u64;
+        let mut stats_out_samples = 0u64;
+        let mut stats_out_sumsq = 0.0f64;
         let input_read_chunk = (input_rate as usize * frame_ms / 1000).max(1);
         let max_input_backlog = input_rate as usize
             * std::env::var("INPUT_BACKLOG_MS")
@@ -1181,6 +1185,10 @@ fn main() -> Result<()> {
                 rendered_output.clear();
                 output_resampler.process(&rendered, &mut rendered_output)?;
                 gain.apply(&mut rendered_output);
+                for &sample in &rendered_output {
+                    output_sumsq += (sample as f64) * (sample as f64);
+                    output_samples += 1;
+                }
                 output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
                 saw_rendered_output |= !rendered_output.is_empty();
                 let queued = output_capacity.saturating_sub(output_tx.slots());
@@ -1235,6 +1243,16 @@ fn main() -> Result<()> {
                 };
                 let rms_dbfs = 20.0 * windowed_rms.max(1e-9).log10();
                 println!("input_rms_dbfs={rms_dbfs:.1}");
+                let delta_out_samples = output_samples - stats_out_samples;
+                let delta_out_sumsq = output_sumsq - stats_out_sumsq;
+                stats_out_samples = output_samples;
+                stats_out_sumsq = output_sumsq;
+                let out_rms = if delta_out_samples > 0 {
+                    (delta_out_sumsq / delta_out_samples as f64).sqrt()
+                } else {
+                    0.0
+                };
+                println!("output_rms_dbfs={:.1}", 20.0 * out_rms.max(1e-9).log10());
                 let callback_total = worker_callback_stats.total.load(Ordering::Relaxed);
                 let callback_clipped = worker_callback_stats.clipped.load(Ordering::Relaxed);
                 let delta_callbacks = callback_total - stats_callbacks;

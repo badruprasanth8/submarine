@@ -28,13 +28,17 @@ These results are promising, not final product quality. Speech can still sound c
 
 ## Repository layout
 
+- `crates/submarine-core` — reusable streaming target-voice isolation, WAV IO, hardware detection, and prototype resampling.
 - `crates/submarine-bench` — portable streaming inference benchmark.
+- `crates/submarine-live` — Linux microphone-to-virtual-microphone real-time prototype.
 - `docs/architecture.md` — target architecture.
 - `docs/hardware-acceleration.md` — hardware/backend strategy.
 - `docs/validation.md` — validation evidence and gates.
 - `docs/backlog.md` — tracked milestone backlog.
 - `docs/research/krisp-hardware.md` — public evidence about Krisp-style optimization.
 - `scripts/download-models.sh` — downloads the current evaluation model files.
+- `scripts/setup-linux-virtual-mic.sh` — creates PulseAudio/PipeWire test devices.
+- `scripts/test-linux-live.sh` — records an end-to-end virtual microphone smoke test.
 
 ## Benchmark quickstart (Linux x86-64)
 
@@ -70,7 +74,18 @@ Important output fields:
 
 - `rtf`: processing time divided by audio duration. Below 1 means it can theoretically keep up.
 - `p50_ms`, `p95_ms`, `max_ms`: per-inference latency.
-- `cpu`, `target`, `chunk_file`, `packet_ms`: benchmark context.
+- `cpu`, `logical_cores`, `memory_total_mib`, `cpu_features`: machine capability context.
+- `target`, `chunk_file`, `packet_ms`: benchmark configuration.
+
+## Linux live smoke test
+
+Create test devices and run the end-to-end path after setting `ORT_DYLIB_PATH`:
+
+```bash
+./scripts/test-linux-live.sh enrollment.wav mixed.wav 12
+```
+
+This plays `mixed.wav` into a test input, processes it through `submarine-live`, records `clearvoice_microphone`, writes `live_capture.wav`, and prints queue/inference statistics. It is a prototype harness, not yet the production device installer.
 
 ## Current backlog
 

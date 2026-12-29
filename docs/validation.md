@@ -34,14 +34,21 @@ After correcting PCM16 WAV scaling, the Rust streaming prototype matched the Pyt
 
 ### Real-time Linux path
 
-The validation spike demonstrated:
+The validation spike demonstrated Rust streaming inference, Linux virtual microphone capture, and browser/WebRTC consumption of the virtual microphone.
 
-- Rust streaming inference.
-- Linux virtual microphone capture.
-- Browser/WebRTC consumption of the virtual microphone.
-- Median inference time around 2 ms per 20 ms frame on a modern VM CPU.
+The first independent `submarine-live` implementation now demonstrates the same path without copying Hush AI's resampler or drift-controller implementation. In a 20 second virtual-device smoke test on the development VM:
 
-This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, long calls, real microphones, and clock drift still need validation.
+- Input format: 16 kHz mono through PulseAudio.
+- Output format: 48 kHz mono through the virtual microphone path.
+- Processed audio: 18.02 seconds (the test input itself did not occupy the full run).
+- Input drops: 0.
+- Output queue drops: 0.
+- Output callback underruns: 3,150 samples, about 66 ms total over the 20 second run.
+- Inference time: p50 4.88 ms, p95 14.76 ms, max 36.65 ms per 20 ms frame.
+- Measured live onset was about 180 ms after playback began; the enhanced offline output itself starts about 140 ms after input onset, so queue/device buffering contributed roughly 40 ms in this harness.
+- Fixed-alignment waveform correlation against the offline Rust output was high during the early speech portion (about 0.9–0.99 for the first several 0.5 second segments), then degraded as underrun gaps and clock drift accumulated.
+
+This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, long calls, real microphones, higher-quality resampling, and robust clock drift still need validation.
 
 ### Legacy CPU proxy
 

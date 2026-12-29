@@ -1,0 +1,399 @@
+use anyhow::{Result, anyhow};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
+use submarine_core::{
+    IsolationStream, SAMPLE_RATE, StreamingLinearResampler, VoxLock, fit_enrollment_sample,
+    read_wav,
+};
+
+struct QueueDrift {
+    target_seconds: f64,
+    filtered_error: f64,
+    correction_ppm: f64,
+}
+
+impl QueueDrift {
+    fn new(target_samples: usize, output_rate: u32) -> Self {
+        Self {
+            target_seconds: target_samples as f64 / output_rate as f64,
+            filtered_error: 0.0,
+            correction_ppm: 0.0,
+        }
+    }
+
+    fn update(&mut self, queued: usize, output_rate: u32, elapsed_seconds: f64) -> f64 {
+        let error = queued as f64 / output_rate as f64 - self.target_seconds;
+        let alpha = elapsed_seconds / (2.0 + elapsed_seconds);
+        self.filtered_error += alpha * (error - self.filtered_error);
+        let desired = (self.filtered_error * 20_000.0).clamp(-500.0, 500.0);
+        let limit = (100.0 * elapsed_seconds).max(0.1);
+        self.correction_ppm += (desired - self.correction_ppm).clamp(-limit, limit);
+        self.correction_ppm
+    }
+}
+
+fn choose_config(
+    device: &cpal::Device,
+    input: bool,
+    desired_rate: u32,
+) -> Result<(cpal::StreamConfig, SampleFormat)> {
+    let configs: Vec<_> = if input {
+        device.supported_input_configs()?.collect()
+    } else {
+        device.supported_output_configs()?.collect()
+    };
+    let chosen = configs
+        .into_iter()
+        .filter(|config| {
+            config.min_sample_rate().0 <= desired_rate && config.max_sample_rate().0 >= desired_rate
+        })
+        .min_by_key(|config| {
+            (
+                usize::from(config.channels() != 1),
+                usize::from(config.sample_format() != SampleFormat::F32),
+            )
+        });
+    let chosen = if let Some(chosen) = chosen {
+        chosen.with_sample_rate(cpal::SampleRate(desired_rate))
+    } else if input {
+        device.default_input_config()?
+    } else {
+        device.default_output_config()?
+    };
+    Ok((chosen.config(), chosen.sample_format()))
+}
+
+fn build_input<T: SizedSample>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut producer: rtrb::Producer<f32>,
+    dropped: Arc<AtomicU64>,
+) -> Result<cpal::Stream>
+where
+    f32: FromSample<T>,
+{
+    let channels = config.channels as usize;
+    let mut mono = [0.0f32; 2048];
+    Ok(device.build_input_stream(
+        config,
+        move |data: &[T], _| {
+            for block in data.chunks(channels * mono.len()) {
+                let mut count = 0usize;
+                for frame in block.chunks_exact(channels) {
+                    mono[count] = frame
+                        .iter()
+                        .map(|sample| f32::from_sample(*sample))
+                        .sum::<f32>()
+                        / channels as f32;
+                    count += 1;
+                }
+                for &sample in &mono[..count] {
+                    if producer.push(sample).is_err() {
+                        dropped.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        },
+        move |error| eprintln!("input stream error: {error}"),
+        None,
+    )?)
+}
+
+fn build_output<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut consumer: rtrb::Consumer<f32>,
+    underruns: Arc<AtomicU64>,
+    callback_frames: Arc<AtomicU64>,
+    output_started: Arc<AtomicBool>,
+) -> Result<cpal::Stream> {
+    let channels = config.channels as usize;
+    Ok(device.build_output_stream(
+        config,
+        move |data: &mut [T], _| {
+            for frame in data.chunks_mut(channels) {
+                callback_frames.fetch_add(1, Ordering::Relaxed);
+                let sample = match consumer.pop() {
+                    Ok(sample) => sample,
+                    Err(_) => {
+                        if output_started.load(Ordering::Acquire) {
+                            underruns.fetch_add(1, Ordering::Relaxed);
+                        }
+                        0.0
+                    }
+                };
+                for output in frame {
+                    *output = T::from_sample(sample.clamp(-1.0, 1.0));
+                }
+            }
+        },
+        move |error| eprintln!("output stream error: {error}"),
+        None,
+    )?)
+}
+
+fn push_output(producer: &mut rtrb::Producer<f32>, samples: &[f32]) -> usize {
+    let mut offset = 0usize;
+    let mut dropped = 0usize;
+    while offset < samples.len() {
+        let available = producer.slots();
+        if available == 0 {
+            dropped += samples.len() - offset;
+            break;
+        }
+        let count = available.min(samples.len() - offset);
+        match producer.write_chunk(count) {
+            Ok(mut chunk) => {
+                let (first, second) = chunk.as_mut_slices();
+                first.copy_from_slice(&samples[offset..offset + first.len()]);
+                second.copy_from_slice(
+                    &samples[offset + first.len()..offset + first.len() + second.len()],
+                );
+                chunk.commit_all();
+                offset += count;
+            }
+            Err(_) => {
+                dropped += samples.len() - offset;
+                break;
+            }
+        }
+    }
+    dropped
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let enrollment_path = args
+        .get(1)
+        .map(String::as_str)
+        .unwrap_or("target_enroll.wav");
+    let seconds: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let input_source = args
+        .get(3)
+        .map(String::as_str)
+        .unwrap_or("fake_mic_feed.monitor");
+    let output_sink = args.get(4).map(String::as_str).unwrap_or("clearvoice_feed");
+    let frame_ms: usize = std::env::var("FRAME_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20);
+    let prefill_ms: usize = std::env::var("PREFILL_MS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(40);
+
+    if input_source != "default" {
+        unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
+    }
+    let host = cpal::default_host();
+    let input_device = host
+        .input_devices()?
+        .find(|device| device.name().is_ok_and(|name| name == "pulse"))
+        .or_else(|| host.default_input_device())
+        .ok_or_else(|| anyhow!("no input device"))?;
+
+    if output_sink != "default" {
+        unsafe { std::env::set_var("PULSE_SINK", output_sink) };
+    }
+    let output_host = cpal::default_host();
+    let output_device = output_host
+        .output_devices()?
+        .find(|device| device.name().is_ok_and(|name| name == "pulse"))
+        .or_else(|| output_host.default_output_device())
+        .ok_or_else(|| anyhow!("no output device"))?;
+
+    let (input_config, input_format) = choose_config(&input_device, true, SAMPLE_RATE as u32)?;
+    let (output_config, output_format) = choose_config(&output_device, false, 48_000)?;
+    println!(
+        "input={} {:?} format={:?}",
+        input_device.name().unwrap_or_default(),
+        input_config,
+        input_format
+    );
+    println!(
+        "output={} {:?} format={:?}",
+        output_device.name().unwrap_or_default(),
+        output_config,
+        output_format
+    );
+
+    let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
+    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
+    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| "chunk_q8_mlp.ort".to_string());
+    let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let mut model = VoxLock::load(
+        Path::new(&dylib),
+        Path::new(&model_dir),
+        &chunk_file,
+        inference_threads,
+    )?;
+    let enrollment_audio = read_wav(Path::new(enrollment_path))?;
+    let enrollment = fit_enrollment_sample(&enrollment_audio)?;
+    let stream = IsolationStream::new(&mut model, &enrollment)?;
+
+    let input_rate = input_config.sample_rate.0;
+    let output_rate = output_config.sample_rate.0;
+    let (input_tx, mut input_rx) = rtrb::RingBuffer::<f32>::new((input_rate * 2) as usize);
+    let output_capacity = (output_rate * 2) as usize;
+    let (mut output_tx, output_rx) = rtrb::RingBuffer::<f32>::new(output_capacity);
+    let prefill = output_rate as usize * prefill_ms / 1000;
+    for _ in 0..prefill {
+        let _ = output_tx.push(0.0);
+    }
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let output_started = Arc::new(AtomicBool::new(false));
+    let worker_stop = stop.clone();
+    let worker_output_started = output_started.clone();
+    let worker = thread::spawn(move || -> Result<_> {
+        let mut model = model;
+        let mut stream = stream;
+        let mut input_resampler = StreamingLinearResampler::new(input_rate, SAMPLE_RATE as u32);
+        let mut output_resampler = StreamingLinearResampler::new(SAMPLE_RATE as u32, output_rate);
+        let frame = SAMPLE_RATE * frame_ms / 1000;
+        let mut drift = QueueDrift::new(
+            prefill + output_rate as usize * frame_ms / 2000,
+            output_rate,
+        );
+        let mut input_scratch = Vec::with_capacity(4096);
+        let mut converted = Vec::with_capacity(4096);
+        let mut frame_input = Vec::with_capacity(frame * 4);
+        let mut rendered_output = Vec::with_capacity(frame * 8);
+        let mut processed_samples = 0u64;
+        let mut output_dropped = 0u64;
+
+        while !worker_stop.load(Ordering::Acquire) {
+            if input_rx.slots() == 0 {
+                thread::park_timeout(Duration::from_millis(1));
+                continue;
+            }
+            let count = input_rx.slots().min(2048);
+            let Ok(chunk) = input_rx.read_chunk(count) else {
+                thread::park_timeout(Duration::from_millis(1));
+                continue;
+            };
+            input_scratch.clear();
+            {
+                let (first, second) = chunk.as_slices();
+                input_scratch.extend_from_slice(first);
+                input_scratch.extend_from_slice(second);
+            }
+            chunk.commit_all();
+
+            converted.clear();
+            input_resampler.process(&input_scratch, &mut converted);
+            frame_input.extend_from_slice(&converted);
+
+            while frame_input.len() >= frame {
+                let input_frame: Vec<f32> = frame_input.drain(..frame).collect();
+                let rendered = stream.push(&mut model, &input_frame, 100)?;
+                processed_samples += frame as u64;
+                rendered_output.clear();
+                output_resampler.process(&rendered, &mut rendered_output);
+                output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
+                if !rendered_output.is_empty() {
+                    worker_output_started.store(true, Ordering::Release);
+                }
+                let queued = output_capacity.saturating_sub(output_tx.slots());
+                let ppm = drift.update(
+                    queued,
+                    output_rate,
+                    rendered.len() as f64 / SAMPLE_RATE as f64,
+                );
+                output_resampler.set_correction_ppm(ppm);
+            }
+        }
+        Ok((stream, processed_samples, output_dropped))
+    });
+
+    let input_dropped = Arc::new(AtomicU64::new(0));
+    let output_underruns = Arc::new(AtomicU64::new(0));
+    let callback_frames = Arc::new(AtomicU64::new(0));
+    let input_stream = match input_format {
+        SampleFormat::F32 => build_input::<f32>(
+            &input_device,
+            &input_config,
+            input_tx,
+            input_dropped.clone(),
+        )?,
+        SampleFormat::I16 => build_input::<i16>(
+            &input_device,
+            &input_config,
+            input_tx,
+            input_dropped.clone(),
+        )?,
+        SampleFormat::U16 => build_input::<u16>(
+            &input_device,
+            &input_config,
+            input_tx,
+            input_dropped.clone(),
+        )?,
+        format => return Err(anyhow!("unsupported input format {format:?}")),
+    };
+    let output_stream = match output_format {
+        SampleFormat::F32 => build_output::<f32>(
+            &output_device,
+            &output_config,
+            output_rx,
+            output_underruns.clone(),
+            callback_frames.clone(),
+            output_started.clone(),
+        )?,
+        SampleFormat::I16 => build_output::<i16>(
+            &output_device,
+            &output_config,
+            output_rx,
+            output_underruns.clone(),
+            callback_frames.clone(),
+            output_started.clone(),
+        )?,
+        SampleFormat::U16 => build_output::<u16>(
+            &output_device,
+            &output_config,
+            output_rx,
+            output_underruns.clone(),
+            callback_frames.clone(),
+            output_started.clone(),
+        )?,
+        format => return Err(anyhow!("unsupported output format {format:?}")),
+    };
+
+    input_stream.play()?;
+    output_stream.play()?;
+    println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
+    thread::sleep(Duration::from_secs(seconds));
+    stop.store(true, Ordering::Release);
+    drop(input_stream);
+    drop(output_stream);
+    let (stream, processed_samples, output_dropped) =
+        worker.join().map_err(|_| anyhow!("worker panicked"))??;
+    let summary = stream.stats().summary();
+    println!(
+        "processed_s={:.3}",
+        processed_samples as f32 / SAMPLE_RATE as f32
+    );
+    println!(
+        "input_dropped={} output_dropped={} output_underruns={} output_callbacks={}",
+        input_dropped.load(Ordering::Relaxed),
+        output_dropped,
+        output_underruns.load(Ordering::Relaxed),
+        callback_frames.load(Ordering::Relaxed)
+    );
+    println!(
+        "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
+        summary.inference_runs,
+        summary.frames_processed,
+        summary.p50_ms,
+        summary.p95_ms,
+        summary.max_ms
+    );
+    Ok(())
+}

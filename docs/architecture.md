@@ -15,6 +15,14 @@ physical microphone
 
 The audio callback must only move pre-existing samples. Inference, allocation-heavy work, logging, and device control belong outside the callback.
 
+## Current implementation state
+
+- `submarine-core` owns reusable streaming model state, enrollment execution, WAV IO, hardware detection, and the initial streaming resampler.
+- `submarine-bench` is a thin offline benchmark over `submarine-core`.
+- `submarine-live` uses `cpal` input/output callbacks plus bounded `rtrb` queues; inference runs only on the worker thread.
+- The first resampler is a small streaming linear interpolator. It is adequate for smoke-testing the pipeline but must be replaced or validated against a higher-quality polyphase implementation before release.
+- Linux test plumbing currently uses PulseAudio/PipeWire compatibility commands. Production PipeWire integration remains future work.
+
 ## Major components
 
 ### Capture layer

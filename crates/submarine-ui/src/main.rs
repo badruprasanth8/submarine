@@ -72,6 +72,11 @@ struct Settings {
     /// load — otherwise an upgrade silently wipes the whole configuration.
     #[serde(default = "default_enrichment")]
     enrichment: bool,
+    /// Whether the engine should be running. Persisted so a relaunch —
+    /// above all the start-with-computer launch — restores the state the
+    /// user left the app in instead of always booting silent.
+    #[serde(default)]
+    engine_enabled: bool,
 }
 
 fn default_enrichment() -> bool {
@@ -88,6 +93,7 @@ impl Default for Settings {
             start_with_computer: false,
             minimize_to_tray: true,
             enrichment: true,
+            engine_enabled: false,
         }
     }
 }
@@ -311,7 +317,7 @@ impl SubmarineApp {
         style.spacing.indent = 20.0;
         cc.egui_ctx.set_style(style);
 
-        Self {
+        let mut app = Self {
             settings: Settings::load(),
             engine: None,
             engine_mode: None,
@@ -344,7 +350,14 @@ impl SubmarineApp {
             window_visible: true,
             quitting: false,
             tray_synced: (false, true),
+        };
+        // Restore the engine state the user left the app in: with
+        // start-with-computer enabled this is what makes the microphone
+        // actually live after a reboot, Krisp-style, with no click needed.
+        if app.settings.engine_enabled {
+            app.start_engine();
         }
+        app
     }
 
     fn start_engine(&mut self) {
@@ -391,10 +404,13 @@ impl SubmarineApp {
             .push(format!("{reason}; restarting in {backoff_secs}s"));
     }
 
-    fn stop_engine(&mut self) {
+    /// Stops the engine process without touching the persisted
+    /// engine_enabled intent — used by quit, stepdown and enrollment
+    /// restarts, where the user never asked for silence.
+    fn kill_engine(&mut self) {
         self.user_stopped = true;
         self.next_restart_at = None;
-        // A manual stop abandons the run the overload warning belonged to;
+        // Abandoning the run abandons the overload warning with it;
         // carrying the pending stepdown into a future engine would restart
         // and downgrade it without any fresh evidence of overload.
         self.stepdown_pending = false;
@@ -403,6 +419,16 @@ impl SubmarineApp {
         }
         self.engine_mode = None;
         self.device_state = "stopped".to_string();
+    }
+
+    /// An explicit user stop: the only path that may persist the intent to
+    /// keep the microphone off across launches.
+    fn stop_engine(&mut self) {
+        if self.settings.engine_enabled {
+            self.settings.engine_enabled = false;
+            self.settings.save();
+        }
+        self.kill_engine();
     }
 
     /// In group mode with an existing primary enrollment, recordings append
@@ -446,7 +472,10 @@ impl SubmarineApp {
                     }
                 }
                 TrayCommand::Quit => {
-                    self.stop_engine();
+                    // Quitting the app is not a request to silence the
+                    // microphone forever: with start-with-computer the next
+                    // login relaunches the app and must restore the engine.
+                    self.kill_engine();
                     self.quitting = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
@@ -528,6 +557,14 @@ impl SubmarineApp {
                     }
                     if let Some(state) = line.strip_prefix("device_state=") {
                         self.device_state = state.to_string();
+                        // Persist the intent only once the engine proves it
+                        // can run: a spawn that exits immediately (missing
+                        // enrollment, missing model) must not be retried
+                        // forever on every future launch.
+                        if state == "active" && !self.settings.engine_enabled {
+                            self.settings.engine_enabled = true;
+                            self.settings.save();
+                        }
                     }
                     if let Some(warnings) = line.strip_prefix("input_warnings=") {
                         self.input_warnings = warnings.to_string();
@@ -570,9 +607,9 @@ impl SubmarineApp {
                 // without restarting, and a stepdown must not silently apply
                 // those pending changes.
                 let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
-                self.stop_engine();
+                self.kill_engine();
                 self.start_engine_with_mode(resume_mode);
-                // stop_engine marks the run as user-stopped; undo that so
+                // kill_engine marks the run as user-stopped; undo that so
                 // the replacement engine still auto-recovers on device loss,
                 // exactly like the enrollment-deletion restart path.
                 if self.engine.is_some() {
@@ -1234,7 +1271,7 @@ impl eframe::App for SubmarineApp {
                                 };
                                 if in_use && self.engine.is_some() {
                                     let resume_mode = active_mode;
-                                    self.stop_engine();
+                                    self.kill_engine();
                                     // Restarting applies the settings dropdown's
                                     // current mode — but the user only touched
                                     // enrollment, so resume what was running. A
@@ -1252,7 +1289,7 @@ impl eframe::App for SubmarineApp {
                                     };
                                     if can_restart {
                                         self.start_engine_with_mode(resume_mode);
-                                        // stop_engine() above marked this a manual
+                                        // kill_engine() above marked this a manual
                                         // stop, but the deletion restart is part of
                                         // normal operation — re-arm auto-recovery
                                         // or the next unexpected exit leaves the
@@ -1375,6 +1412,18 @@ fn enrollment_argument(mode: IsolationMode) -> PathBuf {
 }
 
 fn main() -> eframe::Result<()> {
+    // Single-instance guard: a second engine would write to the same
+    // virtual microphone feed and the streams would mix — and with
+    // engine auto-restore, merely reopening the executable would spawn
+    // one. A bound loopback port is the simplest cross-platform mutex:
+    // the OS releases it on crash or exit, so there is no stale lockfile.
+    let _instance_lock = match std::net::TcpListener::bind("127.0.0.1:48271") {
+        Ok(listener) => listener,
+        Err(_) => {
+            eprintln!("Submarine is already running — use the tray icon");
+            std::process::exit(0);
+        }
+    };
     let (tray_tx, tray_rx) = mpsc::channel();
     let tray_parts = spawn_tray(tray_tx);
     let (tray_state, tray_handle) = match tray_parts {

@@ -972,8 +972,15 @@ impl eframe::App for SubmarineApp {
                                 // mode switch the user actually wants is
                                 // applied by pressing start/stop or is already
                                 // pending for the next manual start.
-                                let can_restart = resume_mode != IsolationMode::Individual
-                                    || enrollment_path().exists();
+                                // No isolation mode can start without at
+                                // least one enrolled voice — restarting with
+                                // an empty enrollment list would just fail
+                                // into the auto-recovery retry loop.
+                                let can_restart = match resume_mode {
+                                    IsolationMode::GroupNoFilter => true,
+                                    IsolationMode::Individual => enrollment_path().exists(),
+                                    IsolationMode::Group => !enrollment_members().is_empty(),
+                                };
                                 if can_restart {
                                     self.start_engine_with_mode(resume_mode);
                                     // stop_engine() above marked this a manual

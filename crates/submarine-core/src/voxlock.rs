@@ -100,7 +100,7 @@ impl InferenceStats {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct InferenceSummary {
     pub inference_runs: usize,
     pub frames_processed: usize,

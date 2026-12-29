@@ -110,7 +110,9 @@ fn main() -> Result<()> {
         .or_else(|| std::env::var("FRAME_MS").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(plan.frame_ms);
 
-    for input_path in [mix_path, enroll_path] {
+    let mut input_paths = vec![mix_path];
+    input_paths.extend(enroll_path.split(',').map(str::trim));
+    for input_path in input_paths {
         if same_file_path(Path::new(input_path), Path::new(out_path)) {
             return Err(anyhow!(
                 "output path {} would overwrite input {}; choose a separate output file",
@@ -163,16 +165,53 @@ fn main() -> Result<()> {
     );
 
     let mix = read_wav(Path::new(mix_path))?;
-    let enrollment_audio = read_wav(Path::new(enroll_path))?;
-    let enrollment = fit_enrollment_sample(&enrollment_audio)?;
-    let mut stream = IsolationStream::new(&mut model, &enrollment)?;
+    // Group mode (comma-separated enrollment files) runs one isolation
+    // stream per member and sums outputs. Measured in docs/enrollment-modes.md:
+    // averaging enrollment tensors creates a phantom voice, so parallel
+    // streams are the correct union semantic — at multiplied CPU cost.
+    let enrollment_paths: Vec<&str> = enroll_path.split(',').collect();
+    let mut streams = Vec::new();
+    for path in &enrollment_paths {
+        let audio = read_wav(Path::new(path.trim()))?;
+        let sample = fit_enrollment_sample(&audio)?;
+        streams.push(IsolationStream::new(&mut model, &sample)?);
+    }
+    if streams.len() > 1 {
+        println!("group_enrollment members={}", streams.len());
+    }
     let packet = SAMPLE_RATE * packet_ms / 1000;
     let started = Instant::now();
-    let mut out = Vec::with_capacity(mix.len());
+    let mut out: Vec<f32> = Vec::with_capacity(mix.len());
     for chunk in mix.chunks(packet) {
-        out.extend(stream.push(&mut model, chunk, 100)?);
+        let mut mixed_output: Option<Vec<f32>> = None;
+        for stream in &mut streams {
+            let member = stream.push(&mut model, chunk, 100)?;
+            match &mut mixed_output {
+                None => mixed_output = Some(member),
+                Some(acc) => {
+                    for (a, b) in acc.iter_mut().zip(member.iter()) {
+                        *a += b;
+                    }
+                }
+            }
+        }
+        out.extend(mixed_output.unwrap_or_default());
     }
-    out.extend(stream.flush(&mut model)?);
+    let mut flush_out: Option<Vec<f32>> = None;
+    for stream in &mut streams {
+        let member = stream.flush(&mut model)?;
+        match &mut flush_out {
+            None => flush_out = Some(member),
+            Some(acc) => {
+                for (a, b) in acc.iter_mut().zip(member.iter()) {
+                    *a += b;
+                }
+            }
+        }
+    }
+    if let Some(tail) = flush_out {
+        out.extend(tail);
+    }
     out.truncate(mix.len());
     let mut gain = OutputGain::new();
     for frame in out.chunks_mut(1024) {
@@ -181,7 +220,7 @@ fn main() -> Result<()> {
     let elapsed = started.elapsed().as_secs_f32();
     write_wav(Path::new(out_path), &out)?;
 
-    let summary = stream.stats().summary();
+    let summary = streams[0].stats().summary();
     println!("duration_s={:.3}", mix.len() as f32 / SAMPLE_RATE as f32);
     println!("elapsed_s={:.3}", elapsed);
     println!(

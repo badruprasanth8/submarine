@@ -63,7 +63,7 @@ PULSE_SINK=fake_mic_feed paplay "$silence_wav" >/dev/null 2>&1 &
 silence_pid=$!
 
 sleep 2
-ready_file="$(mktemp -u)"
+ready_file="$(mktemp)"
 node scripts/webrtc-test/test-webrtc-capture.mjs "$record_ms" "$output_webm" "$ready_file" &
 browser_pid=$!
 

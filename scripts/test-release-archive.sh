@@ -41,9 +41,16 @@ with wave.open(sys.argv[1], "wb") as wav:
     wav.writeframes(bytes(frames))
 PY
 
+# Run from inside the extraction directory: the engine's last-resort model
+# path is the relative "models/x7-longcall", so running from a developer
+# checkout would silently use the checkout's models and mask an archive
+# that is missing its bundled weights.
 set +e
-timeout 15s "$work/submarine-live" "$work/enroll.wav" 8 \
-  fake_mic_feed.monitor clearvoice_feed >"$work/engine.log" 2>&1
+(
+  cd "$work"
+  timeout 15s ./submarine-live enroll.wav 8 \
+    fake_mic_feed.monitor clearvoice_feed >engine.log 2>&1
+)
 status=$?
 set -e
 # timeout(1) returns 124 when it has to kill a still-running engine — the

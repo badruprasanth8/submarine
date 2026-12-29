@@ -112,10 +112,6 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
-      - if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: ${{ matrix.artifact }}
 
   validate-archive:
     # Runs the packaged linux-x64 archive exactly as a user would: no
@@ -166,3 +162,22 @@ jobs:
 
       - name: Validate the packaged archive end to end
         run: ./scripts/test-release-archive.sh submarine-linux-x64.tar.gz
+
+  publish:
+    # Tag publishing waits on validation: an archive that cannot run must
+    # never reach GitHub Releases, because users cannot tell it apart from
+    # a good one until they are mid-call.
+    needs: [package, validate-archive]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: submarine-*
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*

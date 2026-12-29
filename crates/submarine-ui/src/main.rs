@@ -385,6 +385,10 @@ impl SubmarineApp {
     fn stop_engine(&mut self) {
         self.user_stopped = true;
         self.next_restart_at = None;
+        // A manual stop abandons the run the overload warning belonged to;
+        // carrying the pending stepdown into a future engine would restart
+        // and downgrade it without any fresh evidence of overload.
+        self.stepdown_pending = false;
         if let Some(mut engine) = self.engine.take() {
             engine.stop();
         }
@@ -559,6 +563,13 @@ impl SubmarineApp {
                 let resume_mode = self.engine_mode.unwrap_or(self.settings.mode);
                 self.stop_engine();
                 self.start_engine_with_mode(resume_mode);
+                // stop_engine marks the run as user-stopped; undo that so
+                // the replacement engine still auto-recovers on device loss,
+                // exactly like the enrollment-deletion restart path.
+                if self.engine.is_some() {
+                    self.user_stopped = false;
+                    self.restart_attempts = 0;
+                }
             }
         }
     }

@@ -18,6 +18,7 @@ ALLOWED = {
     "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
     "MIT/Apache-2.0",
     "Unlicense OR MIT",
+    "Unlicense",  # public-domain dedication (ksni tray library)
     "Unlicense/MIT",
     # GUI stack (egui/winit/eframe) permissive licenses.
     "0BSD OR MIT OR Apache-2.0",

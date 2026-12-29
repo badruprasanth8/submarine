@@ -1,7 +1,7 @@
 use anyhow::{Result, anyhow};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{
-    Adjustable, Async, FixedAsync, Resampler, SincInterpolationParameters, WindowFunction,
+    Adjustable, Async, FixedAsync, Resampler, SincInterpolationParameters, Slip, WindowFunction,
 };
 use std::collections::VecDeque;
 
@@ -87,7 +87,7 @@ fn sinc_parameters() -> SincInterpolationParameters {
 /// Streaming resampler that accepts variable-size input chunks and produces
 /// fixed-size output frames internally. Used for device-input conversion.
 pub struct FixedOutputSincResampler {
-    resampler: Option<Async<f32>>,
+    resampler: Box<dyn Adjustable<f32>>,
     base_ratio: f64,
     correction_ppm: f64,
     pending: Vec<f32>,
@@ -98,27 +98,21 @@ pub struct FixedOutputSincResampler {
 impl FixedOutputSincResampler {
     pub fn new(input_rate: u32, output_rate: u32, output_chunk: usize) -> Result<Self> {
         let base_ratio = output_rate as f64 / input_rate as f64;
-        if input_rate == output_rate {
-            return Ok(Self {
-                resampler: None,
+        let resampler: Box<dyn Adjustable<f32>> = if input_rate == output_rate {
+            Box::new(Slip::<f32>::new(output_chunk, 1, FixedAsync::Output)?)
+        } else {
+            Box::new(Async::<f32>::new_sinc(
                 base_ratio,
-                correction_ppm: 0.0,
-                pending: Vec::new(),
-                input_scratch: Vec::new(),
-                output_scratch: Vec::new(),
-            });
-        }
-        let resampler = Async::<f32>::new_sinc(
-            base_ratio,
-            1.02,
-            &sinc_parameters(),
-            output_chunk,
-            1,
-            FixedAsync::Output,
-        )?;
+                1.02,
+                &sinc_parameters(),
+                output_chunk,
+                1,
+                FixedAsync::Output,
+            )?)
+        };
         let output_scratch = vec![0.0; resampler.output_frames_max()];
         Ok(Self {
-            resampler: Some(resampler),
+            resampler,
             base_ratio,
             correction_ppm: 0.0,
             pending: Vec::new(),
@@ -135,17 +129,12 @@ impl FixedOutputSincResampler {
             return;
         }
         self.correction_ppm = ppm;
-        if let Some(resampler) = self.resampler.as_mut() {
-            let ratio = self.base_ratio * (1.0 - ppm * 1e-6);
-            let _ = resampler.set_resample_ratio(ratio, true);
-        }
+        let ratio = self.base_ratio * (1.0 - ppm * 1e-6);
+        let _ = self.resampler.set_resample_ratio(ratio, true);
     }
 
     pub fn process(&mut self, input: &[f32], output: &mut Vec<f32>) -> Result<()> {
-        let Some(resampler) = self.resampler.as_mut() else {
-            output.extend_from_slice(input);
-            return Ok(());
-        };
+        let resampler = &mut self.resampler;
         self.pending.extend_from_slice(input);
         while self.pending.len() >= resampler.input_frames_next() {
             let needed = resampler.input_frames_next();
@@ -303,6 +292,26 @@ mod tests {
             output.len() >= 19 * 320 && output.len() <= 20 * 320,
             "len={}",
             output.len()
+        );
+    }
+
+    #[test]
+    fn identity_rate_output_still_applies_drift_correction() {
+        let input = vec![0.25f32; 320];
+        let mut neutral = FixedOutputSincResampler::new(16_000, 16_000, 320).unwrap();
+        let mut faster = FixedOutputSincResampler::new(16_000, 16_000, 320).unwrap();
+        faster.set_correction_ppm(1000.0);
+        let mut neutral_out = Vec::new();
+        let mut faster_out = Vec::new();
+        for _ in 0..200 {
+            neutral.process(&input, &mut neutral_out).unwrap();
+            faster.process(&input, &mut faster_out).unwrap();
+        }
+        assert!(
+            faster_out.len() < neutral_out.len(),
+            "neutral={} faster={}",
+            neutral_out.len(),
+            faster_out.len()
         );
     }
 

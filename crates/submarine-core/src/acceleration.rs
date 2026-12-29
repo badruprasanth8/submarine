@@ -103,7 +103,7 @@ pub fn resolve_available_chunk_file(model_dir: &Path, preferred: &str) -> String
     if model_dir.join(preferred).exists() {
         return preferred.to_string();
     }
-    for fallback in ["chunk_q8_mlp.ort", "chunk_int8.ort"] {
+    for fallback in ["chunk_q8_mlp.ort", "chunk_int8.ort", "chunk_q8_mask.ort"] {
         if fallback != preferred && model_dir.join(fallback).exists() {
             return fallback.to_string();
         }

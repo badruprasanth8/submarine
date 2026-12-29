@@ -36,6 +36,29 @@ pub struct VoxLock {
     enroll: Session,
     chunk: Session,
     hop: usize,
+    state_shape: Vec<usize>,
+}
+
+/// LSTM state tensor dimensions vary across the published architectures:
+/// the distilled students use [4, 32, 128] while the teacher uses [6, 32,
+/// 256]. Read the shape the loaded chunk model actually declares for its `h`
+/// input instead of hardcoding one architecture; fall back to the student
+/// shape only when the metadata is dynamic.
+fn read_state_shape(session: &Session, tensor_name: &str) -> Vec<usize> {
+    for input in session.inputs() {
+        if input.name() == tensor_name {
+            if let ort::value::ValueType::Tensor { shape, .. } = input.dtype() {
+                let dims: Vec<usize> = shape
+                    .iter()
+                    .map(|dim| if *dim > 0 { *dim as usize } else { 0 })
+                    .collect();
+                if !dims.is_empty() && dims.iter().all(|dim| *dim > 0) {
+                    return dims;
+                }
+            }
+        }
+    }
+    vec![4, 32, 128]
 }
 
 impl VoxLock {
@@ -63,17 +86,27 @@ impl VoxLock {
         chunk_builder = ort_error(chunk_builder.with_intra_op_spinning(false))?;
         chunk_builder = ort_error(chunk_builder.with_inter_op_spinning(false))?;
         let chunk = ort_error(chunk_builder.commit_from_file(model_dir.join(chunk_file)))?;
+        let state_shape = read_state_shape(&chunk, "h");
 
         let hop = std::fs::read_to_string(model_dir.join("HOP"))
             .ok()
             .and_then(|text| text.trim().parse().ok())
             .unwrap_or(HOP_DEFAULT);
 
-        Ok(Self { enroll, chunk, hop })
+        Ok(Self {
+            enroll,
+            chunk,
+            hop,
+            state_shape,
+        })
     }
 
     pub fn hop(&self) -> usize {
         self.hop
+    }
+
+    pub fn state_shape(&self) -> &[usize] {
+        &self.state_shape
     }
 }
 
@@ -138,14 +171,15 @@ impl IsolationStream {
                 ENROLLMENT_SAMPLES
             ));
         }
+        let state_shape: Vec<usize> = model.state_shape().to_vec();
         let sample = Array2::from_shape_vec((1, ENROLLMENT_SAMPLES), enrollment.to_vec())?;
         let sample_input = TensorRef::from_array_view(&sample)?;
         let outputs = model.enroll.run(ort::inputs![sample_input])?;
         let enroll_n: ArrayViewD<'_, f32> = outputs["enroll_n"].try_extract_array()?;
         let k: ArrayViewD<'_, f32> = outputs["k"].try_extract_array()?;
         let v: ArrayViewD<'_, f32> = outputs["v"].try_extract_array()?;
-        let state = vec![0.0f32; 4 * 32 * 128];
-        let state_shape = vec![4usize, 32, 128];
+        let state_len: usize = state_shape.iter().product();
+        let state = vec![0.0f32; state_len];
         let h = ArrayD::from_shape_vec(state_shape.clone(), state.clone())?;
         let c = ArrayD::from_shape_vec(state_shape, state)?;
         Ok(Self {

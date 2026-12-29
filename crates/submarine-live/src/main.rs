@@ -231,6 +231,23 @@ fn pactl_default_source_name() -> Option<String> {
     if name.is_empty() { None } else { Some(name) }
 }
 
+/// True when the PulseAudio server currently has a source with exactly this
+/// name.
+fn pactl_source_exists(name: &str) -> bool {
+    let output = std::process::Command::new("pactl")
+        .args(["list", "short", "sources"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success());
+    output
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(name))
+        })
+        .unwrap_or(false)
+}
+
 /// First real capture source: not Submarine's own virtual devices and not a
 /// monitor port. Used to escape the feedback loop where the server default
 /// has become Submarine's virtual microphone — capturing that would loop
@@ -795,6 +812,19 @@ fn main() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(frame_ms * 2);
 
+    // A saved route that no longer exists — the unplugged-headset restart
+    // path — must not brick capture: PulseAudio would either fail the stream
+    // or silently capture nothing while the watchdog sees healthy callbacks.
+    // Validate against the server's actual source list and fall back to the
+    // default the way the cpal-name path already does.
+    let input_source = if input_source != "default" && !pactl_source_exists(input_source) {
+        eprintln!(
+            "warning: input route '{input_source}' not found, falling back to system default"
+        );
+        "default"
+    } else {
+        input_source
+    };
     if input_source != "default" {
         unsafe { std::env::set_var("PULSE_SOURCE", input_source) };
     }

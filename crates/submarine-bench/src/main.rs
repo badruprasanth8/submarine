@@ -28,6 +28,62 @@ fn same_file_path(a: &Path, b: &Path) -> bool {
     normalized_path(a) == normalized_path(b)
 }
 
+fn output_checksum(samples: &[f32]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for sample in samples {
+        for byte in sample.to_bits().to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+
+#[cfg(target_os = "linux")]
+fn peak_rss_kib() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("VmHWM:")?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+}
+
+#[cfg(target_os = "macos")]
+fn peak_rss_kib() -> Option<u64> {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+    if result != 0 {
+        return None;
+    }
+    let usage = unsafe { usage.assume_init() };
+    Some((usage.ru_maxrss as u64) / 1024)
+}
+
+#[cfg(target_os = "windows")]
+fn peak_rss_kib() -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let mut counters = PROCESS_MEMORY_COUNTERS {
+        cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    let result = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    (result != 0).then_some((counters.PeakWorkingSetSize / 1024) as u64)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn peak_rss_kib() -> Option<u64> {
+    None
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let mix_path = args.get(1).map(String::as_str).unwrap_or("test_5s.wav");
@@ -121,6 +177,11 @@ fn main() -> Result<()> {
         elapsed / (mix.len() as f32 / SAMPLE_RATE as f32)
     );
     println!("output_samples={} input_samples={}", out.len(), mix.len());
+    println!("output_fnv1a64={:016x}", output_checksum(&out));
+    match peak_rss_kib() {
+        Some(kib) => println!("peak_rss_mib={}", kib / 1024),
+        None => println!("peak_rss_mib=unsupported"),
+    }
     println!(
         "inference_runs={} frames_processed={} p50_ms={:.2} p95_ms={:.2} max_ms={:.2}",
         summary.inference_runs,

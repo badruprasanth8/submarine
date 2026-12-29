@@ -71,7 +71,8 @@ timeout "${record_seconds}s" parec --raw --format=s16le --rate=48000 --channels=
 record_pid=$!
 
 sleep 1
-PULSE_SINK=fake_mic_feed paplay denoise_noise.wav >/dev/null 2>&1 || true
+playback_status=0
+PULSE_SINK=fake_mic_feed timeout 15s paplay denoise_noise.wav >/dev/null 2>&1 || playback_status=$?
 wait "$record_pid" || true
 live_status=0
 wait "$live_pid" || live_status=$?
@@ -82,6 +83,10 @@ if ((live_status != 0)); then
   cat denoise_test.log >&2
   echo "submarine-live failed with status $live_status" >&2
   exit "$live_status"
+fi
+if ((playback_status != 0)); then
+  echo "noise playback failed or was truncated (status $playback_status); a partial feed would let silence fake suppression depth" >&2
+  exit 1
 fi
 if [[ ! -s denoise_capture.raw ]]; then
   echo "denoise validation produced no captured audio" >&2

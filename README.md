@@ -6,7 +6,19 @@ The goal is not ordinary noise suppression. The target product keeps the enrolle
 
 ## Status
 
-Early validation / prototype stage. The first validated direction is a streaming target-speaker isolation model, not a finished product.
+**v0.1.0 public preview released** — [download archives](https://github.com/badruprasanth8/submarine/releases/tag/v0.1.0). Linux works end-to-end today; Windows/macOS ship the engine and UI but their virtual-microphone backends are still in validation.
+
+What it measurably does today (method and raw data in `docs/office-babble.md`):
+
+| scenario | measured result |
+|---|---|
+| talker at a different vocal pitch nearby | suppressed 20–40 dB — mostly gone |
+| stationary noise — HVAC, fans, traffic | −20 to −27 dB |
+| your enrolled voice | fully retained |
+| **talker at a similar pitch overlapping you** | **passes through — honest architectural limitation** |
+| 4-talker babble as loud as your voice | only −3.4 dB — mostly the same limitation |
+
+The same-pitch wall is not a missing feature but a measured property of the current model weights; five attempted improvements are documented with their negative results in `docs/office-babble.md`. If your office pain is a loud TV, keyboard clatter, fans, or voices clearly deeper/higher than yours, the product helps today. If it is one colleague with a similar voice talking at the same time, be skeptical of any tool claiming otherwise.
 
 Measured in the validation spike:
 

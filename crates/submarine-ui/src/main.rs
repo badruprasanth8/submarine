@@ -491,6 +491,10 @@ impl SubmarineApp {
     /// Deliberately linear and minimal, like the face-enrollment flow on
     /// phones: one decision per screen.
     fn render_wizard(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| self.render_wizard_body(ui));
+    }
+
+    fn render_wizard_body(&mut self, ui: &mut egui::Ui) {
         let step = self.wizard_step.unwrap_or(0);
         ui.add_space(30.0);
         ui.heading(match step {
@@ -593,6 +597,9 @@ impl SubmarineApp {
                 ui.label(&self.enrollment_status);
                 ui.add_space(8.0);
                 if ui.button("Skip for now").clicked() {
+                    // Dropping the recorder stops the microphone stream —
+                    // skipping must not leave audio buffering in the background.
+                    self.recorder = None;
                     self.wizard_step = None;
                 }
             }

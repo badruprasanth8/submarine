@@ -398,7 +398,10 @@ impl SubmarineApp {
         ));
         report.push_str(&format!(
             "input device: {}\n",
-            self.settings.input_device.as_deref().unwrap_or("system default")
+            self.settings
+                .input_device
+                .as_deref()
+                .unwrap_or("system default")
         ));
         if let Some(output) = &self.settings.output_device {
             report.push_str(&format!("output device: {output}\n"));

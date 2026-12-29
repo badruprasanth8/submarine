@@ -332,9 +332,9 @@ impl ClippingDetector {
                     if flat {
                         self.runs[channel] += 1;
                         if self.runs[channel] == 3 {
-                            // Plateau confirmed: count it plus its two
-                            // establishing samples, none previously counted.
-                            clipped += 3;
+                            // Plateau confirmed: three matching transitions span
+                            // four samples, none previously counted.
+                            clipped += 4;
                         } else if self.runs[channel] > 3 {
                             clipped += 1;
                         }

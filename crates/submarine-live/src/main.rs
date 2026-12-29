@@ -1271,6 +1271,9 @@ fn main() -> Result<()> {
         let mut last_callback_total = 0u64;
         let mut callbacks_seen = false;
         let mut silent_ticks = 0u32;
+        let mut last_output_total = 0u64;
+        let mut output_seen = false;
+        let mut output_silent_ticks = 0u32;
         while !stop.load(Ordering::Acquire) {
             thread::sleep(Duration::from_millis(500));
             if worker.is_finished() {
@@ -1293,6 +1296,30 @@ fn main() -> Result<()> {
                 if silent_ticks >= 10 {
                     eprintln!(
                         "input device lost: no capture callbacks for five seconds, exiting for supervised restart"
+                    );
+                    device_lost = true;
+                    break;
+                }
+            }
+            // Same watchdog on the playback side: an unplugged USB output or
+            // a vanished virtual-cable endpoint stops output callbacks just
+            // as silently as capture stops on the input side, and the engine
+            // would otherwise run healthy-looking while nothing audible or
+            // routable comes out.
+            let output_total = output_stats.callback_frames.load(Ordering::Relaxed);
+            if output_total > 0 {
+                output_seen = true;
+            }
+            if output_seen {
+                if output_total == last_output_total {
+                    output_silent_ticks += 1;
+                } else {
+                    output_silent_ticks = 0;
+                    last_output_total = output_total;
+                }
+                if output_silent_ticks >= 10 {
+                    eprintln!(
+                        "output device lost: no playback callbacks for five seconds, exiting for supervised restart"
                     );
                     device_lost = true;
                     break;

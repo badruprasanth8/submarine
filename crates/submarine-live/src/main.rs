@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    FixedOutputSincResampler, IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware,
-    fit_enrollment_sample, read_wav, recommend_runtime_plan, resolve_available_chunk_file,
+    FixedOutputSincResampler, IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock,
+    detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
+    resolve_profile_plan,
 };
 
 const MAX_DRIFT_CORRECTION_PPM: f64 = 5_000.0;
@@ -305,7 +306,12 @@ fn main() -> Result<()> {
         .unwrap_or("fake_mic_feed.monitor");
     let output_sink = args.get(4).map(String::as_str).unwrap_or("clearvoice_feed");
     let hardware = detect_hardware();
-    let plan = recommend_runtime_plan(&hardware);
+    let profile = std::env::var("SUBMARINE_PROFILE")
+        .ok()
+        .and_then(|value| PerformanceProfile::parse(&value))
+        .unwrap_or(PerformanceProfile::Auto);
+    let plan = resolve_profile_plan(&hardware, profile);
+    println!("performance_profile={}", profile.as_str());
     let frame_ms: usize = std::env::var("FRAME_MS")
         .ok()
         .and_then(|s| s.parse().ok())

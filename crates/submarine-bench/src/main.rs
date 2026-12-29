@@ -2,8 +2,8 @@ use anyhow::{Result, anyhow};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
-    IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
-    recommend_runtime_plan, resolve_available_chunk_file, write_wav,
+    IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
+    fit_enrollment_sample, read_wav, resolve_available_chunk_file, resolve_profile_plan, write_wav,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -96,10 +96,18 @@ fn main() -> Result<()> {
         .map(String::as_str)
         .unwrap_or("benchmark_output.wav");
     let hardware = detect_hardware();
-    let plan = recommend_runtime_plan(&hardware);
+    let profile = std::env::var("SUBMARINE_PROFILE")
+        .ok()
+        .and_then(|value| PerformanceProfile::parse(&value))
+        .unwrap_or(PerformanceProfile::Auto);
+    let plan = resolve_profile_plan(&hardware, profile);
+    println!("performance_profile={}", profile.as_str());
+    // Precedence matches submarine-live: explicit argument, then the FRAME_MS
+    // environment override, then the profile/hardware plan.
     let packet_ms: usize = args
         .get(4)
         .and_then(|s| s.parse().ok())
+        .or_else(|| std::env::var("FRAME_MS").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(plan.frame_ms);
 
     for input_path in [mix_path, enroll_path] {

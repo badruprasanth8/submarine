@@ -110,3 +110,21 @@ Public VoxLock-distill measurements on Apple M4 Pro provide a useful starting po
 | x17 q8mlp | about 11.9 MB chunk+enroll | WER 8.95%, leak 15.07/min | emergency fallback only unless real-world quality is acceptable |
 
 Do not choose the fallback only from file size or FLOPs. The correct output is a measured quality-versus-RTF frontier.
+
+## Runtime performance profiles
+
+`SUBMARINE_PROFILE` (auto, low, balanced, strong) selects the user-facing
+performance mode in both `submarine-live` and `submarine-bench`; explicit
+`CHUNK_FILE`/`FRAME_MS`/`VOXLOCK_THREADS` overrides still win for testing.
+
+- `low`: smallest quantized model, 40 ms frames, one thread on any machine —
+  the mode for legacy dual-core/4 GB hardware and battery saving.
+- `balanced` (default): the hardware recommendation unchanged.
+- `strong`: quality/latency first — int8 model, 20 ms frames, two inference
+  threads when at least four cores are available.
+
+Measured on the development VM (10 s synthetic mixture): low RTF 0.116,
+balanced RTF 0.126, strong RTF 0.133. The benchmark matrix
+(`scripts/benchmark-matrix.sh`) runs all three profiles so every platform
+records its own evidence. The tray UI should expose exactly these three modes
+and never expose execution-provider details to users.

@@ -46,7 +46,7 @@ with wave.open(sys.argv[2], "wb") as wav:
 PY
 
 env_args=()
-for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_BUFFER_MS OUTPUT_BUFFER_MS; do
+for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_BUFFER_MS OUTPUT_BUFFER_MS SUBMARINE_PROFILE; do
   if [[ -n "${!variable:-}" ]]; then
     env_args+=("$variable=${!variable}")
   fi

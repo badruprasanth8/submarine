@@ -2,6 +2,71 @@ use crate::hardware::HardwareInfo;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PerformanceProfile {
+    /// Hardware-driven recommendation (default behavior).
+    Auto,
+    /// Minimum CPU/RAM: smallest model, widest frames, one thread, any machine.
+    Low,
+    /// Hardware recommendation with quality/latency balanced (default UX mode).
+    Balanced,
+    /// Best quality/latency the machine allows, even at higher CPU cost.
+    Strong,
+}
+
+impl PerformanceProfile {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "low" => Some(Self::Low),
+            "balanced" | "medium" => Some(Self::Balanced),
+            "strong" | "performance" => Some(Self::Strong),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Low => "low",
+            Self::Balanced => "balanced",
+            Self::Strong => "strong",
+        }
+    }
+}
+
+/// Resolve the runtime plan for a user-facing performance profile.
+///
+/// `Auto` and `Balanced` follow the hardware recommendation. `Low` forces the
+/// most conservative configuration on any machine; `Strong` favors quality
+/// and latency over CPU cost without exceeding what the hardware can usefully
+/// parallelize.
+pub fn resolve_profile_plan(hardware: &HardwareInfo, profile: PerformanceProfile) -> RuntimePlan {
+    let automatic = recommend_runtime_plan(hardware);
+    match profile {
+        PerformanceProfile::Auto | PerformanceProfile::Balanced => automatic,
+        PerformanceProfile::Low => RuntimePlan {
+            tier: RuntimeTier::Legacy,
+            chunk_file: "chunk_q8_mlp.ort",
+            frame_ms: 40,
+            inference_threads: 1,
+            reason: "low profile forces the smallest model, 40 ms frames, and one thread regardless of hardware".to_string(),
+            accelerator_candidates: automatic.accelerator_candidates,
+        },
+        PerformanceProfile::Strong => {
+            let cores = hardware.logical_cores;
+            RuntimePlan {
+                tier: RuntimeTier::AcceleratedCandidate,
+                chunk_file: "chunk_int8.ort",
+                frame_ms: 20,
+                inference_threads: if cores >= 4 { 2 } else { 1 },
+                reason: "strong profile favors quality and latency over CPU cost".to_string(),
+                accelerator_candidates: automatic.accelerator_candidates,
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeTier {
     Legacy,
     Balanced,
@@ -202,5 +267,74 @@ mod tests {
         ));
         assert_eq!(plan.tier, RuntimeTier::Legacy);
         assert_eq!(plan.frame_ms, 40);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn hardware(features: &[&str], cores: usize, memory_kib: Option<u64>) -> HardwareInfo {
+        HardwareInfo {
+            os: "linux",
+            arch: "x86_64",
+            cpu_label: "test".to_string(),
+            logical_cores: cores,
+            total_memory_kib: memory_kib,
+            features: features.iter().map(|feature| feature.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn low_profile_is_conservative_even_on_fast_hardware() {
+        let machine = hardware(&["sse2", "avx", "avx2", "avx512fp16"], 16, None);
+        let plan = resolve_profile_plan(&machine, PerformanceProfile::Low);
+        assert_eq!(plan.chunk_file, "chunk_q8_mlp.ort");
+        assert_eq!(plan.frame_ms, 40);
+        assert_eq!(plan.inference_threads, 1);
+    }
+
+    #[test]
+    fn strong_profile_uses_extra_thread_only_with_enough_cores() {
+        let big = hardware(&["sse2", "avx2"], 8, None);
+        let small = hardware(&["sse2", "avx2"], 2, None);
+        assert_eq!(
+            resolve_profile_plan(&big, PerformanceProfile::Strong).inference_threads,
+            2
+        );
+        assert_eq!(
+            resolve_profile_plan(&small, PerformanceProfile::Strong).inference_threads,
+            1
+        );
+        assert_eq!(
+            resolve_profile_plan(&big, PerformanceProfile::Strong).frame_ms,
+            20
+        );
+    }
+
+    #[test]
+    fn balanced_matches_automatic_recommendation() {
+        let machine = hardware(&["sse2"], 2, Some(4 * 1024 * 1024));
+        let automatic = recommend_runtime_plan(&machine);
+        let balanced = resolve_profile_plan(&machine, PerformanceProfile::Balanced);
+        assert_eq!(automatic.frame_ms, balanced.frame_ms);
+        assert_eq!(automatic.chunk_file, balanced.chunk_file);
+    }
+
+    #[test]
+    fn profile_parsing_accepts_documented_names() {
+        assert_eq!(
+            PerformanceProfile::parse("low"),
+            Some(PerformanceProfile::Low)
+        );
+        assert_eq!(
+            PerformanceProfile::parse("Balanced"),
+            Some(PerformanceProfile::Balanced)
+        );
+        assert_eq!(
+            PerformanceProfile::parse("performance"),
+            Some(PerformanceProfile::Strong)
+        );
+        assert_eq!(PerformanceProfile::parse("bogus"), None);
     }
 }

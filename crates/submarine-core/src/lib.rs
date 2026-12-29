@@ -13,7 +13,8 @@ pub const HOP_DEFAULT: usize = 256;
 pub const MODEL_OUTPUT_SCALE: f32 = -0.5;
 
 pub use acceleration::{
-    RuntimePlan, RuntimeTier, recommend_runtime_plan, resolve_available_chunk_file,
+    PerformanceProfile, RuntimePlan, RuntimeTier, recommend_runtime_plan,
+    resolve_available_chunk_file, resolve_profile_plan,
 };
 pub use hardware::{HardwareInfo, detect_hardware};
 pub use resample::{FixedInputSincResampler, FixedOutputSincResampler, StreamingLinearResampler};

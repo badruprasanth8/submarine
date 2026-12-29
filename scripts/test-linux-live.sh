@@ -88,7 +88,7 @@ if command -v ffmpeg >/dev/null 2>&1; then
 fi
 
 env_args=()
-for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_BUFFER_MS OUTPUT_BUFFER_MS; do
+for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_BUFFER_MS OUTPUT_BUFFER_MS SUBMARINE_PROFILE; do
   if [[ -n "${!variable:-}" ]]; then
     env_args+=("$variable=${!variable}")
   fi

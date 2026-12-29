@@ -161,10 +161,18 @@ impl Engine {
                 .map(|candidate| candidate.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "submarine-live".to_string())
         });
-        let output_argument = settings
-            .output_device
-            .clone()
-            .unwrap_or_else(|| "virtual".to_string());
+        // Linux always routes through the automatic user-session virtual
+        // microphone: cpal device names there are not PulseAudio sink names,
+        // so no explicit selection can be valid — including one carried over
+        // from a settings file written on another platform.
+        let output_argument = if cfg!(target_os = "linux") {
+            "virtual".to_string()
+        } else {
+            settings
+                .output_device
+                .clone()
+                .unwrap_or_else(|| "virtual".to_string())
+        };
         let mut command = Command::new(binary);
         command
             .arg(enrollment_argument(settings.mode))

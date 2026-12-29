@@ -58,7 +58,16 @@ struct InputQuality {
     window_sumsq: f64,
     window_count: u64,
     window_rms: Vec<f32>,
+    window_write: usize,
 }
+
+/// Noise-floor percentile windows: 50 ms each, so 12 000 entries cover the
+/// most recent 10 minutes. Long calls used to append one entry per window
+/// forever (~1 MB/hour) — meaningful on the 4 GB machines this product
+/// targets, and useless anyway because the noise environment of hour one
+/// says nothing about hour three. Ring semantics keep the distribution
+/// fresh at bounded memory.
+const WINDOW_RMS_CAPACITY: usize = 12_000;
 
 impl InputQuality {
     fn new() -> Self {
@@ -69,6 +78,7 @@ impl InputQuality {
             window_sumsq: 0.0,
             window_count: 0,
             window_rms: Vec::new(),
+            window_write: 0,
         }
     }
 
@@ -82,8 +92,13 @@ impl InputQuality {
             self.samples += 1;
             self.window_count += 1;
             if self.window_count == window {
-                self.window_rms
-                    .push((self.window_sumsq / window as f64).sqrt() as f32);
+                let rms = (self.window_sumsq / window as f64).sqrt() as f32;
+                if self.window_rms.len() < WINDOW_RMS_CAPACITY {
+                    self.window_rms.push(rms);
+                } else {
+                    self.window_rms[self.window_write] = rms;
+                    self.window_write = (self.window_write + 1) % WINDOW_RMS_CAPACITY;
+                }
                 self.window_sumsq = 0.0;
                 self.window_count = 0;
             }

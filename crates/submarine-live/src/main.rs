@@ -943,7 +943,7 @@ fn main() -> Result<()> {
     );
 
     let dylib = submarine_core::runtime::resolve_ort_dylib();
-    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
+    let model_dir = submarine_core::runtime::resolve_model_dir();
     let chunk_file = std::env::var("CHUNK_FILE")
         .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));
     let inference_threads: usize = std::env::var("VOXLOCK_THREADS")

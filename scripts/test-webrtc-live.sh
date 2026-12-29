@@ -17,7 +17,7 @@ fi
 
 input_seconds="$(ffprobe -v error -show_entries format=duration \
   -of default=noprint_wrappers=1:nokey=1 "$input_wav" | cut -d. -f1)"
-record_ms=$(( (input_seconds + 2) * 1000 ))
+record_ms=$(( (input_seconds + 3) * 1000 ))
 
 cargo build --release -q -p submarine-live
 ./scripts/setup-linux-virtual-mic.sh >/dev/null
@@ -37,7 +37,7 @@ python3 - "$seconds" "$silence_wav" <<'PY'
 import sys
 import wave
 
-seconds = int(sys.argv[1]) + 4
+seconds = int(sys.argv[1]) + 34
 with wave.open(sys.argv[2], "wb") as wav:
     wav.setnchannels(1)
     wav.setsampwidth(2)
@@ -52,28 +52,52 @@ for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS INPUT_B
   fi
 done
 
-timeout "$((seconds + 4))s" parec --raw --format=s16le --rate=48000 --channels=1 \
+timeout "$((seconds + 34))s" parec --raw --format=s16le --rate=48000 --channels=1 \
   -d clearvoice_microphone >/dev/null 2>/dev/null &
 clock_consumer_pid=$!
 
-env "${env_args[@]}" ./target/release/submarine-live "$enrollment" "$seconds" \
+env "${env_args[@]}" ./target/release/submarine-live "$enrollment" "$((seconds + 30))" \
   fake_mic_feed.monitor clearvoice_feed >webrtc_live_test.log 2>&1 &
 live_pid=$!
 PULSE_SINK=fake_mic_feed paplay "$silence_wav" >/dev/null 2>&1 &
 silence_pid=$!
 
 sleep 2
-node scripts/webrtc-test/test-webrtc-capture.mjs "$record_ms" "$output_webm" &
+ready_file="$(mktemp -u)"
+node scripts/webrtc-test/test-webrtc-capture.mjs "$record_ms" "$output_webm" "$ready_file" &
 browser_pid=$!
 
-sleep 1
+# Browser startup latency varies widely (about 2 s locally, 12+ s in CI), so
+# playback must wait until the browser stream is actually open instead of
+# running on a fixed schedule.
+ready=0
+for _ in $(seq 1 80); do
+  if [[ -f "$ready_file" ]]; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+rm -f "$ready_file"
+if ((ready == 0)); then
+  echo "browser capture never became ready" >&2
+  kill "$browser_pid" 2>/dev/null || true
+  exit 1
+fi
+
 playback_status=0
 PULSE_SINK=fake_mic_feed timeout "$((input_seconds + 3))s" paplay "$input_wav" >/dev/null 2>&1 || playback_status=$?
 
 browser_status=0
 wait "$browser_pid" || browser_status=$?
+if kill -0 "$live_pid" 2>/dev/null; then
+  kill "$live_pid" 2>/dev/null || true
+fi
 live_status=0
 wait "$live_pid" || live_status=$?
+if ((live_status == 143 || live_status == 130)); then
+  live_status=0
+fi
 kill "$clock_consumer_pid" "$silence_pid" 2>/dev/null || true
 wait "$clock_consumer_pid" 2>/dev/null || true
 wait "$silence_pid" 2>/dev/null || true

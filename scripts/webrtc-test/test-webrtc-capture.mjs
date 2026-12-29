@@ -8,6 +8,7 @@ import { launch } from "puppeteer-core";
 
 const durationMs = Number(process.argv[2] || 8000);
 const outputPath = process.argv[3] || "webrtc_capture.webm";
+const readyFile = process.argv[4] || null;
 const port = 18743;
 
 import { randomBytes } from "node:crypto";
@@ -83,6 +84,7 @@ const server = http.createServer((request, response) => {
     request.on("data", (chunk) => chunks.push(chunk));
     request.on("end", () => {
       console.log("browser device diagnostics:", Buffer.concat(chunks).toString());
+      if (readyFile) fs.writeFileSync(readyFile, "ready");
       response.end("ok");
     });
     return;

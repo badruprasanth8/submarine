@@ -348,6 +348,10 @@ impl SubmarineApp {
     }
 
     fn start_engine(&mut self) {
+        // The user may have downloaded the models since launch precisely
+        // because the banner told them to — re-evaluate rather than trust
+        // the startup snapshot.
+        self.model_missing = model_files_missing();
         self.user_stopped = false;
         self.restart_attempts = 0;
         self.settings.save();
@@ -587,24 +591,21 @@ impl SubmarineApp {
 /// the right anchor. Returns true when no enrollment model file exists at
 /// any candidate.
 fn model_files_missing() -> bool {
-    let candidates: Vec<PathBuf> = {
-        let mut list = Vec::new();
-        if let Ok(explicit) = std::env::var("MODEL_DIR") {
-            if !explicit.is_empty() {
-                list.push(PathBuf::from(explicit));
-            }
+    // Mirror the engine resolver exactly: a nonempty MODEL_DIR wins
+    // outright — the engine never falls back from it, so neither may the
+    // check, or a broken override would be masked by a fallback copy.
+    if let Ok(explicit) = std::env::var("MODEL_DIR") {
+        if !explicit.is_empty() {
+            return !PathBuf::from(explicit).join("enroll_fp16.onnx").exists();
         }
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-        {
-            list.push(dir.join("models/x7-longcall"));
-        }
-        list.push(PathBuf::from("models/x7-longcall"));
-        list
-    };
-    !candidates
-        .iter()
-        .any(|dir| dir.join("enroll_fp16.onnx").exists())
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+        && dir.join("models/x7-longcall/enroll_fp16.onnx").exists()
+    {
+        return false;
+    }
+    !PathBuf::from("models/x7-longcall/enroll_fp16.onnx").exists()
 }
 
 // ---- enrollment recording ----
@@ -987,7 +988,10 @@ impl eframe::App for SubmarineApp {
                     ui.label(egui::RichText::new(state).strong());
                 });
 
-                if self.model_missing {
+                // Passthrough mode (group, no voice filter) never loads the
+                // model — warning there would be wrong while the microphone
+                // works fine.
+                if self.model_missing && self.settings.mode != IsolationMode::GroupNoFilter {
                     ui.add_space(6.0);
                     ui.colored_label(
                         egui::Color32::from_rgb(220, 80, 70),

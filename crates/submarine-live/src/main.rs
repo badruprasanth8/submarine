@@ -183,7 +183,6 @@ fn build_output<T: SizedSample + FromSample<f32>>(
     mut consumer: rtrb::Consumer<f32>,
     stats: OutputStats,
     output_started: Arc<AtomicBool>,
-    queue_capacity: usize,
     prefill: usize,
 ) -> Result<cpal::Stream> {
     let channels = config.channels as usize;
@@ -191,7 +190,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
         config,
         move |data: &mut [T], _| {
             if !output_started.load(Ordering::Acquire) {
-                let queued = queue_capacity.saturating_sub(consumer.slots());
+                let queued = consumer.slots();
                 if queued >= prefill {
                     output_started.store(true, Ordering::Release);
                 } else {
@@ -504,7 +503,6 @@ fn main() -> Result<()> {
             output_rx,
             output_stats.clone(),
             output_started.clone(),
-            output_capacity,
             prefill,
         )?,
         SampleFormat::I16 => build_output::<i16>(
@@ -513,7 +511,6 @@ fn main() -> Result<()> {
             output_rx,
             output_stats.clone(),
             output_started.clone(),
-            output_capacity,
             prefill,
         )?,
         SampleFormat::U16 => build_output::<u16>(
@@ -522,7 +519,6 @@ fn main() -> Result<()> {
             output_rx,
             output_stats.clone(),
             output_started.clone(),
-            output_capacity,
             prefill,
         )?,
         format => return Err(anyhow!("unsupported output format {format:?}")),

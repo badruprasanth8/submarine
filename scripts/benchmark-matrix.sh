@@ -19,6 +19,7 @@ if [[ ! -x "$bench_bin" ]]; then
 fi
 mkdir -p "$output_dir"
 model_dir="${MODEL_DIR:-models/x7-longcall}"
+cases=0
 
 for chunk_file in chunk_q8_mlp.ort chunk_int8.ort; do
   if [[ ! -f "$model_dir/$chunk_file" ]]; then
@@ -34,8 +35,14 @@ for chunk_file in chunk_q8_mlp.ort chunk_int8.ort; do
         "$bench_bin" "$mix" "$enrollment" "$output" "$frame_ms" \
         >"$log" 2>&1
       grep -E '^(rtf|output_fnv1a64|peak_rss_mib|inference_runs)=' "$log" || true
+      cases=$((cases + 1))
     done
   done
 done
 
-echo "wrote matrix logs and outputs to $output_dir"
+if ((cases == 0)); then
+  echo "no benchmark cases ran; model files are missing from $model_dir" >&2
+  exit 1
+fi
+
+echo "wrote $cases benchmark logs and outputs to $output_dir"

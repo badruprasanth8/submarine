@@ -11,6 +11,12 @@ if [[ -z "${ORT_DYLIB_PATH:-}" ]]; then
 fi
 
 cargo build --release -q -p submarine-bench
+target_dir="${CARGO_TARGET_DIR:-target}"
+bench_bin="$target_dir/release/submarine-bench"
+if [[ ! -x "$bench_bin" ]]; then
+  echo "benchmark binary not found at $bench_bin" >&2
+  exit 1
+fi
 mkdir -p "$output_dir"
 model_dir="${MODEL_DIR:-models/x7-longcall}"
 
@@ -25,7 +31,7 @@ for chunk_file in chunk_q8_mlp.ort chunk_int8.ort; do
       log="$output_dir/$name.log"
       echo "running $name"
       CHUNK_FILE="$chunk_file" VOXLOCK_THREADS="$threads" \
-        ./target/release/submarine-bench "$mix" "$enrollment" "$output" "$frame_ms" \
+        "$bench_bin" "$mix" "$enrollment" "$output" "$frame_ms" \
         >"$log" 2>&1
       grep -E '^(rtf|output_fnv1a64|peak_rss_mib|inference_runs)=' "$log" || true
     done

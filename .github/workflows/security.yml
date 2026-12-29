@@ -1,0 +1,131 @@
+name: Security scanning
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  dependency-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Create security artifact directory
+        run: mkdir -p security-artifacts
+
+      - name: Run Trivy filesystem scan for SARIF
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: security-artifacts/trivy-results.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+          ignore-unfixed: true
+          vuln-type: library
+          scanners: vuln
+          skip-dirs: target,models
+          version: v0.77.0
+
+      - name: Upload Trivy SARIF to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: security-artifacts/trivy-results.sarif
+
+      - name: Run Trivy filesystem scan for JSON
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: json
+          output: security-artifacts/trivy-results.json
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          vuln-type: library
+          scanners: vuln
+          skip-dirs: target,models
+          version: v0.77.0
+
+      - name: Cache cargo-audit binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.23.0-${{ runner.os }}
+
+      - name: Install cargo-audit
+        run: |
+          if ! command -v cargo-audit >/dev/null 2>&1; then
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+
+      - name: Run Rust dependency advisory scan
+        run: |
+          set +e
+          cargo audit --json \
+            > security-artifacts/cargo-audit.json \
+            2> security-artifacts/cargo-audit.stderr
+          status=$?
+          set -e
+          echo "$status" > security-artifacts/cargo-audit-status.txt
+          if [[ ! -s security-artifacts/cargo-audit.json ]]; then
+            echo "cargo audit did not produce a JSON report" >&2
+            cat security-artifacts/cargo-audit.stderr >&2
+            exit 1
+          fi
+
+      - name: Enforce Trivy vulnerability policy
+        run: |
+          python3 scripts/check-trivy-results.py \
+            security-artifacts/trivy-results.json \
+            security-artifacts/trivy-policy-summary.json
+
+      - name: Enforce RustSec vulnerability policy
+        run: |
+          status="$(cat security-artifacts/cargo-audit-status.txt)"
+          if ((status != 0)); then
+            echo "cargo audit reported RustSec vulnerabilities; inspect cargo-audit.json" >&2
+            exit 1
+          fi
+          echo "RustSec policy passed: no vulnerable crate versions"
+
+      - name: Write security scan summary
+        if: always()
+        run: |
+          {
+            echo "## Security scanning"
+            echo
+            if [[ -f security-artifacts/trivy-policy-summary.json ]]; then
+              echo '```json'
+              cat security-artifacts/trivy-policy-summary.json
+              echo '```'
+            else
+              echo "trivy-policy-summary.json was not produced"
+            fi
+            echo
+            if [[ -f security-artifacts/cargo-audit-status.txt ]]; then
+              echo "cargo audit exit status: $(cat security-artifacts/cargo-audit-status.txt)"
+            else
+              echo "cargo audit did not run"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload security scan artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-scan-reports
+          path: security-artifacts/**
+          if-no-files-found: warn
+          retention-days: 14

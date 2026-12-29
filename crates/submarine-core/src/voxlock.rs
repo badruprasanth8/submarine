@@ -22,6 +22,18 @@ fn ceil_div_i64(a: i64, b: i64) -> i64 {
     }
 }
 
+/// onnxruntime requires contiguous input tensors but hands outputs back in
+/// whatever memory layout its kernels produced — with dynamic-shaped graphs
+/// in particular the state outputs are not row-major contiguous, and a plain
+/// `.to_owned()` preserves that layout, so the next iteration's input
+/// construction fails. Rebuild in logical row-major order.
+fn standard_layout(array: &ArrayD<f32>) -> ArrayD<f32> {
+    let shape = array.shape().to_vec();
+    let data: Vec<f32> = array.iter().copied().collect();
+    ArrayD::from_shape_vec(shape.clone(), data)
+        .unwrap_or_else(|_| ArrayD::zeros(ndarray::IxDyn(&shape)))
+}
+
 fn squared_hann_window() -> Vec<f32> {
     (0..FFT_SIZE)
         .map(|index| {
@@ -108,6 +120,25 @@ impl VoxLock {
     pub fn state_shape(&self) -> &[usize] {
         &self.state_shape
     }
+
+    /// Multi-phrase enrollment concatenates per-phrase enroll outputs along
+    /// their time axes, which a statically-shaped chunk graph rejects. The
+    /// published graphs declare fixed conditioning shapes; graphs patched or
+    /// exported with dynamic conditioning declare a non-positive dimension
+    /// for enroll_n's frame axis. Detect rather than assume so the same
+    /// binary works with both.
+    pub fn supports_multiphrase(&self) -> bool {
+        for input in self.chunk.inputs() {
+            if input.name() == "enroll_n" {
+                if let ort::value::ValueType::Tensor { shape, .. } = input.dtype() {
+                    if let Some(dim) = shape.get(1) {
+                        return *dim <= 0;
+                    }
+                }
+            }
+        }
+        false
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -165,27 +196,75 @@ pub struct IsolationStream {
 
 impl IsolationStream {
     pub fn new(model: &mut VoxLock, enrollment: &[f32]) -> Result<Self> {
-        if enrollment.len() != ENROLLMENT_SAMPLES {
+        if enrollment.len() % ENROLLMENT_SAMPLES != 0 {
             return Err(anyhow!(
-                "enrollment must be exactly {} samples after preparation",
+                "enrollment must be a whole number of {}-sample phrases after preparation",
                 ENROLLMENT_SAMPLES
             ));
         }
+        // Upstream's published conditioning mechanism: each phrase runs
+        // through the enroll graph on its own and the outputs concatenate
+        // along their time axes — measured there at +5.3 dB median background
+        // suppression for five phrases against one. Statically-shaped chunk
+        // graphs cannot accept concatenated conditioning, so they keep the
+        // single-phrase behavior exactly as before.
+        let available = enrollment.len() / ENROLLMENT_SAMPLES;
+        let phrase_count = if model.supports_multiphrase() {
+            available.min(5).max(1)
+        } else {
+            1
+        };
         let state_shape: Vec<usize> = model.state_shape().to_vec();
-        let sample = Array2::from_shape_vec((1, ENROLLMENT_SAMPLES), enrollment.to_vec())?;
-        let sample_input = TensorRef::from_array_view(&sample)?;
-        let outputs = model.enroll.run(ort::inputs![sample_input])?;
-        let enroll_n: ArrayViewD<'_, f32> = outputs["enroll_n"].try_extract_array()?;
-        let k: ArrayViewD<'_, f32> = outputs["k"].try_extract_array()?;
-        let v: ArrayViewD<'_, f32> = outputs["v"].try_extract_array()?;
+        let mut enroll_n_parts = Vec::new();
+        let mut k_parts = Vec::new();
+        let mut v_parts = Vec::new();
+        for phrase in 0..phrase_count {
+            let begin = phrase * ENROLLMENT_SAMPLES;
+            let sample = Array2::from_shape_vec(
+                (1, ENROLLMENT_SAMPLES),
+                enrollment[begin..begin + ENROLLMENT_SAMPLES].to_vec(),
+            )?;
+            let sample_input = TensorRef::from_array_view(&sample)?;
+            let outputs = model.enroll.run(ort::inputs![sample_input])?;
+            enroll_n_parts.push(outputs["enroll_n"].try_extract_array::<f32>()?.to_owned());
+            k_parts.push(outputs["k"].try_extract_array::<f32>()?.to_owned());
+            v_parts.push(outputs["v"].try_extract_array::<f32>()?.to_owned());
+        }
+        // Time axes: enroll_n frames at axis 1, k at axis 3, v at axis 2 —
+        // matching the upstream concatenation the fine-tuned x7-longcall
+        // conditioning expects.
+        // onnxruntime requires contiguous input tensors; the enroll outputs
+        // arrive in whatever layout the runtime produced, so normalize every
+        // part before concatenating (and the single-phrase fast path too).
+        // Rebuild in logical row-major order regardless of the memory layout
+        // onnxruntime handed back — as_standard_layout alone still left the
+        // concatenated tensors non-contiguous in practice.
+        let standard = |array: &ArrayD<f32>| -> ArrayD<f32> { standard_layout(array) };
+        let concatenate = |parts: &[ArrayD<f32>], axis: usize| -> Result<ArrayD<f32>> {
+            if parts.len() == 1 {
+                return Ok(standard(&parts[0]));
+            }
+            let owned: Vec<ArrayD<f32>> = parts.iter().map(standard).collect();
+            let views: Vec<_> = owned.iter().map(|part| part.view()).collect();
+            // ndarray::concatenate does not produce standard-layout output
+            // (verified empirically even for trivial inputs), so rebuild the
+            // result contiguous or onnxruntime rejects the tensor.
+            Ok(standard_layout(&ndarray::concatenate(
+                ndarray::Axis(axis),
+                &views,
+            )?))
+        };
+        let enroll_n = concatenate(&enroll_n_parts, 1)?;
+        let k = concatenate(&k_parts, 3)?;
+        let v = concatenate(&v_parts, 2)?;
         let state_len: usize = state_shape.iter().product();
         let state = vec![0.0f32; state_len];
         let h = ArrayD::from_shape_vec(state_shape.clone(), state.clone())?;
         let c = ArrayD::from_shape_vec(state_shape, state)?;
         Ok(Self {
-            enroll_n: enroll_n.to_owned(),
-            k: k.to_owned(),
-            v: v.to_owned(),
+            enroll_n,
+            k,
+            v,
             h,
             c,
             head: Vec::new(),
@@ -265,8 +344,8 @@ impl IsolationStream {
             self.env.drain(..completed);
             self.buf.as_mut().unwrap().drain(..completed);
 
-            self.h = h_out.to_owned();
-            self.c = c_out.to_owned();
+            self.h = standard_layout(&h_out.to_owned());
+            self.c = standard_layout(&c_out.to_owned());
 
             let cut = self.dropped.min(rendered.len());
             self.dropped -= cut;

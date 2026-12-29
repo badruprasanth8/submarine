@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use submarine_core::{
     FixedOutputSincResampler, IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE,
-    VoxLock, detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
+    VoxLock, detect_hardware, fit_enrollment_phrases, read_wav, resolve_available_chunk_file,
     resolve_profile_plan,
 };
 
@@ -1053,7 +1053,7 @@ fn main() -> Result<()> {
     let mut streams = Vec::new();
     for path in &enrollment_paths {
         let audio = read_wav(Path::new(path.trim()))?;
-        let sample = fit_enrollment_sample(&audio)?;
+        let sample = fit_enrollment_phrases(&audio)?;
         let model_ref = model
             .as_mut()
             .ok_or_else(|| anyhow!("model required for enrollment"))?;

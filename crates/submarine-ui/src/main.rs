@@ -267,6 +267,9 @@ struct SubmarineApp {
     restart_attempts: u32,
     next_restart_at: Option<std::time::Instant>,
     user_stopped: bool,
+    /// Last time the adaptive logic stepped the profile down on overload;
+    /// drives the 5-minute cooldown that prevents restart thrash.
+    last_stepdown_at: Option<std::time::Instant>,
     /// Some(step) while the first-run onboarding wizard is active.
     wizard_step: Option<u8>,
     tray_commands: Receiver<TrayCommand>,
@@ -316,6 +319,7 @@ impl SubmarineApp {
             restart_attempts: 0,
             next_restart_at: None,
             user_stopped: true,
+            last_stepdown_at: None,
             // First run = no enrollment recording yet: guide the user through
             // device choice and voice enrollment before anything else.
             wizard_step: if enrollment_path().exists() {
@@ -496,9 +500,13 @@ impl SubmarineApp {
             }
         }
         let Some(engine) = &self.engine else { return };
+        let mut overload_seen = false;
         while let Ok(event) = engine.events.try_recv() {
             match event {
                 EngineEvent::Line(line) => {
+                    if line.contains("processing load is at") {
+                        overload_seen = true;
+                    }
                     if let Some(state) = line.strip_prefix("device_state=") {
                         self.device_state = state.to_string();
                     }
@@ -510,6 +518,31 @@ impl SubmarineApp {
                         self.engine_log.remove(0);
                     }
                 }
+            }
+        }
+        if overload_seen && self.settings.profile != Profile::Low {
+            // Automatic stepdown: sustained overload means the machine cannot
+            // sustain the current profile, so drop one level and restart the
+            // engine. A 5-minute cooldown prevents thrash if the machine is
+            // borderline at the lower profile too.
+            let cooling = self
+                .last_stepdown_at
+                .map(|instant| instant.elapsed() < std::time::Duration::from_secs(300))
+                .unwrap_or(false);
+            if !cooling {
+                self.last_stepdown_at = Some(std::time::Instant::now());
+                let next = match self.settings.profile {
+                    Profile::Strong => Profile::Balanced,
+                    _ => Profile::Low,
+                };
+                self.settings.profile = next;
+                self.settings.save();
+                self.engine_log.push(format!(
+                    "processing overload: stepping profile down to {next:?}"
+                ));
+                self.device_state = "overloaded — switching profile".to_string();
+                self.stop_engine();
+                self.start_engine();
             }
         }
     }

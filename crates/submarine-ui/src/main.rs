@@ -264,11 +264,23 @@ struct SubmarineApp {
 
 impl SubmarineApp {
     fn new(
-        _cc: &eframe::CreationContext<'_>,
+        cc: &eframe::CreationContext<'_>,
         tray_commands: Receiver<TrayCommand>,
         tray_state: Option<Arc<Mutex<TrayState>>>,
         tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
     ) -> Self {
+        // Readable-at-a-glance defaults: the engine's audience is on a call,
+        // not reading a terminal. egui's 12-14px defaults are too small for
+        // a desktop utility at typical viewing distances.
+        let mut style = (*cc.egui_ctx.style()).clone();
+        for text_style in style.text_styles.values_mut() {
+            text_style.size *= 1.35;
+        }
+        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.indent = 20.0;
+        cc.egui_ctx.set_style(style);
+
         Self {
             settings: Settings::load(),
             engine: None,
@@ -797,286 +809,298 @@ impl eframe::App for SubmarineApp {
                 self.render_wizard(ui);
                 return;
             }
-            ui.heading("Submarine");
-            ui.label("Real-time voice isolation for calls");
-            ui.add_space(8.0);
+            // The full member list plus settings can exceed the default
+            // window height; the whole panel scrolls so nothing becomes
+            // unreachable without resizing.
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.heading("Submarine");
+                ui.label("Real-time voice isolation for calls");
+                ui.add_space(8.0);
 
-            ui.horizontal(|ui| {
-                let running = self.engine.is_some();
-                let button = if running {
-                    "Stop engine"
-                } else {
-                    "Start engine"
-                };
-                if ui.button(button).clicked() {
-                    if running {
-                        self.stop_engine();
+                ui.horizontal(|ui| {
+                    let running = self.engine.is_some();
+                    let button = if running {
+                        "Stop engine"
                     } else {
-                        self.start_engine();
+                        "Start engine"
+                    };
+                    if ui.button(button).clicked() {
+                        if running {
+                            self.stop_engine();
+                        } else {
+                            self.start_engine();
+                        }
                     }
-                }
-                ui.label(format!("state: {}", self.device_state));
-            });
-
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label("Performance profile");
-            ui.horizontal(|ui| {
-                for (profile, label, hint) in [
-                    (Profile::Low, "Low", "oldest hardware, least CPU"),
-                    (Profile::Balanced, "Balanced", "default"),
-                    (Profile::Strong, "Strong", "best quality, more CPU"),
-                ] {
-                    if ui
-                        .radio_value(&mut self.settings.profile, profile, label)
-                        .on_hover_text(hint)
-                        .changed()
-                    {
-                        self.settings.save();
-                    }
-                }
-            });
-
-            ui.add_space(4.0);
-            ui.label("Isolation mode");
-            egui::ComboBox::from_id_salt("mode")
-                .selected_text(self.settings.mode.label())
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        IsolationMode::Individual,
-                        IsolationMode::Group,
-                        IsolationMode::GroupNoFilter,
-                    ] {
-                        ui.selectable_value(&mut self.settings.mode, mode, mode.label());
-                    }
+                    ui.label(format!("state: {}", self.device_state));
                 });
 
-            ui.add_space(4.0);
-            ui.label("Input device");
-            let selected = self
-                .settings
-                .input_device
-                .clone()
-                .unwrap_or_else(|| "system default".to_string());
-            egui::ComboBox::from_id_salt("device")
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(self.settings.input_device.is_none(), "system default")
-                        .clicked()
-                    {
-                        self.settings.input_device = None;
-                        self.settings.save();
-                    }
-                    for device in self.devices.clone() {
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label("Performance profile");
+                ui.horizontal(|ui| {
+                    for (profile, label, hint) in [
+                        (Profile::Low, "Low", "oldest hardware, least CPU"),
+                        (Profile::Balanced, "Balanced", "default"),
+                        (Profile::Strong, "Strong", "best quality, more CPU"),
+                    ] {
                         if ui
-                            .selectable_label(
-                                self.settings.input_device.as_deref() == Some(device.as_str()),
-                                &device,
-                            )
-                            .clicked()
+                            .radio_value(&mut self.settings.profile, profile, label)
+                            .on_hover_text(hint)
+                            .changed()
                         {
-                            self.settings.input_device = Some(device);
                             self.settings.save();
                         }
                     }
                 });
-            if ui.button("Refresh devices").clicked() {
-                self.devices = enumerate_input_devices();
-            }
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label("Voice enrollment");
-            ui.horizontal(|ui| {
-                let recording = self.recorder.is_some();
-                let label = if recording {
-                    "Stop and save"
-                } else {
-                    "Record enrollment"
-                };
-                if ui.button(label).clicked() {
-                    if recording {
-                        if let Some(recorder) = self.recorder.take() {
-                            drop(recorder.stream);
-                            let recorded = recorder
-                                .samples
-                                .lock()
-                                .map(|s| s.clone())
-                                .unwrap_or_default();
-                            let seconds = recorded.len() as f32 / recorder.source_rate as f32;
-                            let samples = resample_to_16k(&recorded, recorder.source_rate);
-                            self.enrollment_status = if seconds < 3.0 {
-                                format!("too short ({seconds:.1}s) — need at least 3 s of speech")
-                            } else {
-                                let Some(target) = self.next_enrollment_slot() else {
-                                    self.enrollment_status =
-                                        "group full (8 members) — delete a member file first"
-                                            .to_string();
-                                    return;
-                                };
-                                match write_wav16(&target, &samples) {
-                                    Ok(()) => format!(
-                                        "enrolled ({seconds:.1}s) as {}",
-                                        target
-                                            .file_name()
-                                            .map(|n| n.to_string_lossy().to_string())
-                                            .unwrap_or_default()
-                                    ),
-                                    Err(error) => format!("save failed: {error}"),
-                                }
-                            };
+                ui.add_space(4.0);
+                ui.label("Isolation mode");
+                egui::ComboBox::from_id_salt("mode")
+                    .selected_text(self.settings.mode.label())
+                    .show_ui(ui, |ui| {
+                        for mode in [
+                            IsolationMode::Individual,
+                            IsolationMode::Group,
+                            IsolationMode::GroupNoFilter,
+                        ] {
+                            ui.selectable_value(&mut self.settings.mode, mode, mode.label());
                         }
-                    } else if self.recorder.is_none() && self.next_enrollment_slot().is_none() {
-                        self.enrollment_status =
-                            "group full (8 members) — delete a member file first".to_string();
-                    } else {
-                        match start_enrollment_recording(self.settings.input_device.as_deref()) {
-                            Ok(recorder) => {
-                                self.recorder = Some(recorder);
-                                self.enrollment_status = "recording… speak naturally".to_string();
+                    });
+
+                ui.add_space(4.0);
+                ui.label("Input device");
+                let selected = self
+                    .settings
+                    .input_device
+                    .clone()
+                    .unwrap_or_else(|| "system default".to_string());
+                egui::ComboBox::from_id_salt("device")
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                self.settings.input_device.is_none(),
+                                "system default",
+                            )
+                            .clicked()
+                        {
+                            self.settings.input_device = None;
+                            self.settings.save();
+                        }
+                        for device in self.devices.clone() {
+                            if ui
+                                .selectable_label(
+                                    self.settings.input_device.as_deref() == Some(device.as_str()),
+                                    &device,
+                                )
+                                .clicked()
+                            {
+                                self.settings.input_device = Some(device);
+                                self.settings.save();
                             }
-                            Err(error) => {
-                                self.enrollment_status = format!("record failed: {error}");
+                        }
+                    });
+                if ui.button("Refresh devices").clicked() {
+                    self.devices = enumerate_input_devices();
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label("Voice enrollment");
+                ui.horizontal(|ui| {
+                    let recording = self.recorder.is_some();
+                    let label = if recording {
+                        "Stop and save"
+                    } else {
+                        "Record enrollment"
+                    };
+                    if ui.button(label).clicked() {
+                        if recording {
+                            if let Some(recorder) = self.recorder.take() {
+                                drop(recorder.stream);
+                                let recorded = recorder
+                                    .samples
+                                    .lock()
+                                    .map(|s| s.clone())
+                                    .unwrap_or_default();
+                                let seconds = recorded.len() as f32 / recorder.source_rate as f32;
+                                let samples = resample_to_16k(&recorded, recorder.source_rate);
+                                self.enrollment_status = if seconds < 3.0 {
+                                    format!(
+                                        "too short ({seconds:.1}s) — need at least 3 s of speech"
+                                    )
+                                } else {
+                                    let Some(target) = self.next_enrollment_slot() else {
+                                        self.enrollment_status =
+                                            "group full (8 members) — delete a member file first"
+                                                .to_string();
+                                        return;
+                                    };
+                                    match write_wav16(&target, &samples) {
+                                        Ok(()) => format!(
+                                            "enrolled ({seconds:.1}s) as {}",
+                                            target
+                                                .file_name()
+                                                .map(|n| n.to_string_lossy().to_string())
+                                                .unwrap_or_default()
+                                        ),
+                                        Err(error) => format!("save failed: {error}"),
+                                    }
+                                };
+                            }
+                        } else if self.recorder.is_none() && self.next_enrollment_slot().is_none() {
+                            self.enrollment_status =
+                                "group full (8 members) — delete a member file first".to_string();
+                        } else {
+                            match start_enrollment_recording(self.settings.input_device.as_deref())
+                            {
+                                Ok(recorder) => {
+                                    self.recorder = Some(recorder);
+                                    self.enrollment_status =
+                                        "recording… speak naturally".to_string();
+                                }
+                                Err(error) => {
+                                    self.enrollment_status = format!("record failed: {error}");
+                                }
                             }
                         }
                     }
-                }
-                ui.label(&self.enrollment_status);
-            });
+                    ui.label(&self.enrollment_status);
+                });
 
-            // Group member management: enrolled voices are biometric data the
-            // user must be able to inspect and delete individually.
-            let members = enrollment_members();
-            if !members.is_empty() {
-                ui.add_space(4.0);
-                ui.label("Enrolled voices");
-                let mut remove: Option<PathBuf> = None;
-                for (index, path) in &members {
-                    ui.horizontal(|ui| {
-                        let role = if *index == 1 { "you" } else { "member" };
-                        ui.label(format!(
-                            "{role} — {}",
-                            path.file_name()
-                                .map(|n| n.to_string_lossy().to_string())
-                                .unwrap_or_default()
-                        ));
-                        if ui.small_button("delete").clicked() {
-                            remove = Some(path.clone());
-                        }
-                    });
-                }
-                if let Some(path) = remove {
-                    match std::fs::remove_file(&path) {
-                        Ok(()) => {
-                            self.enrollment_status = format!(
-                                "removed {}",
+                // Group member management: enrolled voices are biometric data the
+                // user must be able to inspect and delete individually.
+                let members = enrollment_members();
+                if !members.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label("Enrolled voices");
+                    let mut remove: Option<PathBuf> = None;
+                    for (index, path) in &members {
+                        ui.horizontal(|ui| {
+                            let role = if *index == 1 { "you" } else { "member" };
+                            ui.label(format!(
+                                "{role} — {}",
                                 path.file_name()
                                     .map(|n| n.to_string_lossy().to_string())
                                     .unwrap_or_default()
-                            );
-                            // A running engine still carries the deleted
-                            // voice's isolation stream: without a restart it
-                            // keeps passing that voice after the UI reported
-                            // it removed. Restart so deletion takes effect —
-                            // but only when the voice is actually loaded:
-                            // passthrough mode runs no isolation streams at
-                            // all, and Individual mode only loads the primary
-                            // enrollment, so restarting there would interrupt
-                            // the call's virtual microphone for nothing.
-                            // The running engine's mode decides, not the
-                            // dropdown: switching modes does not reconfigure
-                            // a live engine, so a Group engine keeps passing
-                            // deleted secondaries even after the user selects
-                            // Individual in the UI.
-                            let active_mode = self.engine_mode.unwrap_or(self.settings.mode);
-                            let in_use = match active_mode {
-                                IsolationMode::GroupNoFilter => false,
-                                IsolationMode::Group => true,
-                                IsolationMode::Individual => path == enrollment_path(),
-                            };
-                            if in_use && self.engine.is_some() {
-                                let resume_mode = active_mode;
-                                self.stop_engine();
-                                // Restarting applies the settings dropdown's
-                                // current mode — but the user only touched
-                                // enrollment, so resume what was running. A
-                                // mode switch the user actually wants is
-                                // applied by pressing start/stop or is already
-                                // pending for the next manual start.
-                                // No isolation mode can start without at
-                                // least one enrolled voice — restarting with
-                                // an empty enrollment list would just fail
-                                // into the auto-recovery retry loop.
-                                let can_restart = match resume_mode {
-                                    IsolationMode::GroupNoFilter => true,
-                                    IsolationMode::Individual => enrollment_path().exists(),
-                                    IsolationMode::Group => !enrollment_members().is_empty(),
+                            ));
+                            if ui.small_button("delete").clicked() {
+                                remove = Some(path.clone());
+                            }
+                        });
+                    }
+                    if let Some(path) = remove {
+                        match std::fs::remove_file(&path) {
+                            Ok(()) => {
+                                self.enrollment_status = format!(
+                                    "removed {}",
+                                    path.file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_default()
+                                );
+                                // A running engine still carries the deleted
+                                // voice's isolation stream: without a restart it
+                                // keeps passing that voice after the UI reported
+                                // it removed. Restart so deletion takes effect —
+                                // but only when the voice is actually loaded:
+                                // passthrough mode runs no isolation streams at
+                                // all, and Individual mode only loads the primary
+                                // enrollment, so restarting there would interrupt
+                                // the call's virtual microphone for nothing.
+                                // The running engine's mode decides, not the
+                                // dropdown: switching modes does not reconfigure
+                                // a live engine, so a Group engine keeps passing
+                                // deleted secondaries even after the user selects
+                                // Individual in the UI.
+                                let active_mode = self.engine_mode.unwrap_or(self.settings.mode);
+                                let in_use = match active_mode {
+                                    IsolationMode::GroupNoFilter => false,
+                                    IsolationMode::Group => true,
+                                    IsolationMode::Individual => path == enrollment_path(),
                                 };
-                                if can_restart {
-                                    self.start_engine_with_mode(resume_mode);
-                                    // stop_engine() above marked this a manual
-                                    // stop, but the deletion restart is part of
-                                    // normal operation — re-arm auto-recovery
-                                    // or the next unexpected exit leaves the
-                                    // virtual microphone offline.
-                                    self.user_stopped = false;
-                                    self.restart_attempts = 0;
-                                    self.enrollment_status
-                                        .push_str(" — engine restarted to apply");
-                                } else {
-                                    // Deleting the only voice Individual mode
-                                    // can use leaves nothing to restart into.
-                                    self.enrollment_status
-                                        .push_str(" — engine stopped; enroll again to restart");
+                                if in_use && self.engine.is_some() {
+                                    let resume_mode = active_mode;
+                                    self.stop_engine();
+                                    // Restarting applies the settings dropdown's
+                                    // current mode — but the user only touched
+                                    // enrollment, so resume what was running. A
+                                    // mode switch the user actually wants is
+                                    // applied by pressing start/stop or is already
+                                    // pending for the next manual start.
+                                    // No isolation mode can start without at
+                                    // least one enrolled voice — restarting with
+                                    // an empty enrollment list would just fail
+                                    // into the auto-recovery retry loop.
+                                    let can_restart = match resume_mode {
+                                        IsolationMode::GroupNoFilter => true,
+                                        IsolationMode::Individual => enrollment_path().exists(),
+                                        IsolationMode::Group => !enrollment_members().is_empty(),
+                                    };
+                                    if can_restart {
+                                        self.start_engine_with_mode(resume_mode);
+                                        // stop_engine() above marked this a manual
+                                        // stop, but the deletion restart is part of
+                                        // normal operation — re-arm auto-recovery
+                                        // or the next unexpected exit leaves the
+                                        // virtual microphone offline.
+                                        self.user_stopped = false;
+                                        self.restart_attempts = 0;
+                                        self.enrollment_status
+                                            .push_str(" — engine restarted to apply");
+                                    } else {
+                                        // Deleting the only voice Individual mode
+                                        // can use leaves nothing to restart into.
+                                        self.enrollment_status
+                                            .push_str(" — engine stopped; enroll again to restart");
+                                    }
                                 }
                             }
-                        }
-                        Err(error) => {
-                            self.enrollment_status = format!("delete failed: {error}");
+                            Err(error) => {
+                                self.enrollment_status = format!("delete failed: {error}");
+                            }
                         }
                     }
                 }
-            }
 
-            ui.add_space(8.0);
-            ui.separator();
-            if ui
-                .checkbox(
-                    &mut self.settings.start_with_computer,
-                    "Start with computer",
-                )
-                .changed()
-            {
-                apply_autostart(self.settings.start_with_computer);
-                self.settings.save();
-            }
-            if ui
-                .checkbox(&mut self.settings.minimize_to_tray, "Minimize to tray")
-                .changed()
-            {
-                self.settings.save();
-            }
-            if ui
-                .checkbox(&mut self.settings.enrichment, "Voice enrichment")
-                .on_hover_text("high-pass, presence EQ and compressor on the isolated voice")
-                .changed()
-            {
-                self.settings.save();
-            }
+                ui.add_space(8.0);
+                ui.separator();
+                if ui
+                    .checkbox(
+                        &mut self.settings.start_with_computer,
+                        "Start with computer",
+                    )
+                    .changed()
+                {
+                    apply_autostart(self.settings.start_with_computer);
+                    self.settings.save();
+                }
+                if ui
+                    .checkbox(&mut self.settings.minimize_to_tray, "Minimize to tray")
+                    .changed()
+                {
+                    self.settings.save();
+                }
+                if ui
+                    .checkbox(&mut self.settings.enrichment, "Voice enrichment")
+                    .on_hover_text("high-pass, presence EQ and compressor on the isolated voice")
+                    .changed()
+                {
+                    self.settings.save();
+                }
 
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(format!("input warnings: {}", self.input_warnings));
-            ui.label("Engine log");
-            egui::ScrollArea::vertical()
-                .max_height(160.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for line in &self.engine_log {
-                        ui.monospace(line);
-                    }
-                });
+                ui.add_space(8.0);
+                ui.separator();
+                ui.label(format!("input warnings: {}", self.input_warnings));
+                ui.label("Engine log");
+                egui::ScrollArea::vertical()
+                    .max_height(160.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in &self.engine_log {
+                            ui.monospace(line);
+                        }
+                    });
+            });
         });
     }
 }

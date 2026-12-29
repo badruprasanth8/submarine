@@ -32,7 +32,6 @@ jobs:
           format: sarif
           output: security-artifacts/trivy-results.sarif
           severity: CRITICAL,HIGH,MEDIUM
-          ignore-unfixed: true
           vuln-type: library
           scanners: vuln
           skip-dirs: target,models
@@ -52,7 +51,6 @@ jobs:
           format: json
           output: security-artifacts/trivy-results.json
           severity: CRITICAL,HIGH
-          ignore-unfixed: true
           vuln-type: library
           scanners: vuln
           skip-dirs: target,models

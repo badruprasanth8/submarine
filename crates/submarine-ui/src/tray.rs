@@ -128,7 +128,10 @@ pub fn spawn_tray(
     let state = Arc::new(Mutex::new(TrayState {
         engine_running: false,
         window_visible: true,
-        available: AtomicBool::new(false),
+        // Optimistic initial state: ksni reports genuinely hostless systems
+        // through tray_unavailable promptly, but only calls tray_available on
+        // recovery — starting false would disable close-to-tray everywhere.
+        available: AtomicBool::new(true),
     }));
     let tray = SubmarineTray {
         commands,

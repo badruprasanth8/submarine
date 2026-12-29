@@ -291,7 +291,7 @@ struct SubmarineApp {
     engine_meter_level: f32,
     devices: Vec<(String, String)>,
     enrollment_status: String,
-    recorder: Option<EnrollmentRecorder>,
+    recorder: Option<Capture>,
     meter_level: f32,
     restart_attempts: u32,
     next_restart_at: Option<std::time::Instant>,
@@ -522,7 +522,7 @@ impl SubmarineApp {
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(recorder) = &self.recorder {
-            let peak = f32::from_bits(recorder.level.swap(0, std::sync::atomic::Ordering::Relaxed));
+            let peak = recorder.swap_level();
             level_bar(ui, &mut self.meter_level, peak);
             if self.meter_level < 0.005 {
                 ui.label(
@@ -1228,12 +1228,54 @@ impl Capture {
             Self::Parec(recorder) => recorder.source_rate,
         }
     }
+
+    fn swap_level(&self) -> f32 {
+        use std::sync::atomic::Ordering;
+        let bits = match self {
+            Self::Cpal(recorder) => recorder.level.swap(0, Ordering::Relaxed),
+            Self::Parec(recorder) => recorder.level.swap(0, Ordering::Relaxed),
+        };
+        f32::from_bits(bits)
+    }
+
+    fn clip_counters(&self) -> (u64, u64) {
+        use std::sync::atomic::Ordering;
+        match self {
+            Self::Cpal(recorder) => (
+                recorder.clipped_samples.load(Ordering::Relaxed),
+                recorder.total_samples.load(Ordering::Relaxed),
+            ),
+            Self::Parec(recorder) => (
+                recorder.clipped_samples.load(Ordering::Relaxed),
+                recorder.total_samples.load(Ordering::Relaxed),
+            ),
+        }
+    }
+}
+
+/// Start microphone capture for enrollment or the test panel. On Linux the
+/// device picker values are PulseAudio source names, which cpal cannot
+/// resolve — it only enumerates "default"/"pulse" — so a named route must
+/// go through parec. Without a selection the cpal default input is correct
+/// everywhere and keeps the native-rate resampling path.
+fn start_capture(device_name: Option<&str>) -> anyhow::Result<Capture> {
+    if cfg!(target_os = "linux") {
+        if let Some(name) = device_name {
+            if name != "default" && !name.is_empty() {
+                return start_parec_recording(name).map(Capture::Parec);
+            }
+        }
+    }
+    start_enrollment_recording(device_name).map(Capture::Cpal)
 }
 
 struct ParecRecorder {
     child: std::process::Child,
     samples: Arc<Mutex<Vec<f32>>>,
     source_rate: usize,
+    level: Arc<std::sync::atomic::AtomicU32>,
+    clipped_samples: Arc<std::sync::atomic::AtomicU64>,
+    total_samples: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Drop for ParecRecorder {
@@ -1262,20 +1304,41 @@ fn start_parec_recording(source_name: &str) -> anyhow::Result<ParecRecorder> {
         .ok_or_else(|| anyhow::anyhow!("parec stdout missing"))?;
     let samples = Arc::new(Mutex::new(Vec::new()));
     let writer = samples.clone();
+    let level = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let level_writer = level.clone();
+    let clipped_samples = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let total_samples = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let clipped_writer = clipped_samples.clone();
+    let total_writer = total_samples.clone();
     std::thread::spawn(move || {
         use std::io::Read;
+        use std::sync::atomic::Ordering;
         let mut reader = std::io::BufReader::new(stdout);
         let mut buffer = [0u8; 4096];
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
                 Ok(count) => {
+                    let mut batch_peak = 0.0f32;
+                    let mut batch_clipped = 0u64;
+                    let mut batch_total = 0u64;
                     if let Ok(mut guard) = writer.lock() {
                         for chunk in buffer[..count].chunks_exact(4) {
-                            guard
-                                .push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+                            let sample =
+                                f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                            batch_peak = batch_peak.max(sample.abs());
+                            if sample.abs() > 0.98 {
+                                batch_clipped += 1;
+                            }
+                            batch_total += 1;
+                            guard.push(sample);
                         }
                     }
+                    if batch_peak > 0.0 {
+                        level_writer.fetch_max(batch_peak.to_bits(), Ordering::Relaxed);
+                    }
+                    clipped_writer.fetch_add(batch_clipped, Ordering::Relaxed);
+                    total_writer.fetch_add(batch_total, Ordering::Relaxed);
                 }
             }
         }
@@ -1284,6 +1347,9 @@ fn start_parec_recording(source_name: &str) -> anyhow::Result<ParecRecorder> {
         child,
         samples,
         source_rate: RATE,
+        level,
+        clipped_samples,
+        total_samples,
     })
 }
 
@@ -1504,8 +1570,7 @@ impl SubmarineApp {
                 return;
             }
         };
-        let raw =
-            start_enrollment_recording(self.settings.input_device.as_deref()).map(Capture::Cpal);
+        let raw = start_capture(self.settings.input_device.as_deref());
         match (raw, isolated) {
             (Ok(raw), Ok(isolated)) => {
                 self.test_capture = Some(TestCapture {
@@ -1662,34 +1727,22 @@ impl SubmarineApp {
                 if ui.button(label).clicked() {
                     if recording {
                         if let Some(recorder) = self.recorder.take() {
-                            drop(recorder.stream);
-                            let recorded = recorder
-                                .samples
-                                .lock()
-                                .map(|s| s.clone())
-                                .unwrap_or_default();
-                            let seconds = recorded.len() as f32 / recorder.source_rate as f32;
-                            let total = recorder
-                                .total_samples
-                                .load(std::sync::atomic::Ordering::Relaxed);
+                            let recorded = recorder.take_samples();
+                            let source_rate = recorder.source_rate();
+                            let (clipped, total) = recorder.clip_counters();
+                            drop(recorder);
+                            let seconds = recorded.len() as f32 / source_rate as f32;
                             let clip_ratio = if total > 0 {
-                                recorder
-                                    .clipped_samples
-                                    .load(std::sync::atomic::Ordering::Relaxed)
-                                    as f32
-                                    / total as f32
+                                clipped as f32 / total as f32
                             } else {
                                 0.0
                             };
                             self.enrollment_status = if let Some(reason) =
-                                enrollment_quality_failure(
-                                    &recorded,
-                                    recorder.source_rate,
-                                    clip_ratio,
-                                ) {
+                                enrollment_quality_failure(&recorded, source_rate, clip_ratio)
+                            {
                                 reason
                             } else {
-                                let samples = resample_to_16k(&recorded, recorder.source_rate);
+                                let samples = resample_to_16k(&recorded, source_rate);
                                 match write_wav16(&enrollment_path(), &samples) {
                                     Ok(()) => {
                                         self.wizard_step = Some(3);
@@ -1700,7 +1753,7 @@ impl SubmarineApp {
                             };
                         }
                     } else {
-                        match start_enrollment_recording(self.settings.input_device.as_deref()) {
+                        match start_capture(self.settings.input_device.as_deref()) {
                             Ok(recorder) => {
                                 self.recorder = Some(recorder);
                                 self.enrollment_status = "recording… speak naturally".to_string();
@@ -2025,31 +2078,22 @@ impl eframe::App for SubmarineApp {
                     if ui.button(label).clicked() {
                         if recording {
                             if let Some(recorder) = self.recorder.take() {
-                                drop(recorder.stream);
-                                let recorded = recorder
-                                    .samples
-                                    .lock()
-                                    .map(|s| s.clone())
-                                    .unwrap_or_default();
-                                let seconds = recorded.len() as f32 / recorder.source_rate as f32;
-                                let total = recorder
-                                    .total_samples
-                                    .load(std::sync::atomic::Ordering::Relaxed);
+                                let recorded = recorder.take_samples();
+                                let source_rate = recorder.source_rate();
+                                let (clipped, total) = recorder.clip_counters();
+                                drop(recorder);
+                                let seconds = recorded.len() as f32 / source_rate as f32;
                                 let clip_ratio = if total > 0 {
-                                    recorder
-                                        .clipped_samples
-                                        .load(std::sync::atomic::Ordering::Relaxed)
-                                        as f32
-                                        / total as f32
+                                    clipped as f32 / total as f32
                                 } else {
                                     0.0
                                 };
                                 self.enrollment_status = if let Some(reason) =
-                                    enrollment_quality_failure(&recorded, recorder.source_rate, clip_ratio)
+                                    enrollment_quality_failure(&recorded, source_rate, clip_ratio)
                                 {
                                     reason
                                 } else {
-                                    let samples = resample_to_16k(&recorded, recorder.source_rate);
+                                    let samples = resample_to_16k(&recorded, source_rate);
                                     let Some(target) = self.next_enrollment_slot() else {
                                         self.enrollment_status =
                                             "group full (8 members) — delete a member file first"
@@ -2072,7 +2116,7 @@ impl eframe::App for SubmarineApp {
                             self.enrollment_status =
                                 "group full (8 members) — delete a member file first".to_string();
                         } else {
-                            match start_enrollment_recording(self.settings.input_device.as_deref())
+                            match start_capture(self.settings.input_device.as_deref())
                             {
                                 Ok(recorder) => {
                                     self.recorder = Some(recorder);

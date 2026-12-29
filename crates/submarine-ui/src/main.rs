@@ -902,30 +902,62 @@ impl eframe::App for SubmarineApp {
             // window height; the whole panel scrolls so nothing becomes
             // unreachable without resizing.
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.heading("Submarine");
-                ui.label("Real-time voice isolation for calls");
+                ui.heading(egui::RichText::new("Submarine").size(26.0));
+                ui.label(
+                    egui::RichText::new("Real-time voice isolation for calls")
+                        .color(egui::Color32::GRAY),
+                );
                 ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
                     let running = self.engine.is_some();
-                    let button = if running {
-                        "Stop engine"
+                    let (button, fill) = if running {
+                        (
+                            "Stop engine",
+                            egui::Color32::from_rgb(140, 42, 42),
+                        )
                     } else {
-                        "Start engine"
+                        (
+                            "Start engine",
+                            egui::Color32::from_rgb(36, 110, 56),
+                        )
                     };
-                    if ui.button(button).clicked() {
+                    if ui
+                        .add(egui::Button::new(button).fill(fill).min_size(egui::vec2(110.0, 30.0)))
+                        .clicked()
+                    {
                         if running {
                             self.stop_engine();
                         } else {
                             self.start_engine();
                         }
                     }
-                    ui.label(format!("state: {}", self.device_state));
+                    // Traffic-light status: green while audio is flowing,
+                    // amber for transitional states, red for failure, gray
+                    // when stopped — readable across the room mid-call.
+                    let state = self.device_state.as_str();
+                    let dot_color = if state == "active" {
+                        egui::Color32::from_rgb(64, 200, 100)
+                    } else if state.contains("failed") || state.contains("error") {
+                        egui::Color32::from_rgb(220, 80, 70)
+                    } else if state == "stopped" {
+                        egui::Color32::GRAY
+                    } else {
+                        egui::Color32::from_rgb(230, 180, 60)
+                    };
+                    // Drawn circle rather than a unicode bullet: egui's
+                    // default font has no ● glyph and renders tofu.
+                    let (dot_rect, _) = ui.allocate_exact_size(
+                        egui::vec2(14.0, 14.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().circle_filled(dot_rect.center(), 6.0, dot_color);
+                    ui.label(egui::RichText::new(state).strong());
                 });
 
                 ui.add_space(8.0);
                 ui.separator();
-                ui.label("Performance profile");
+                ui.label(egui::RichText::new("Performance profile").strong().size(16.0));
                 ui.horizontal(|ui| {
                     for (profile, label, hint) in [
                         (Profile::Low, "Low", "oldest hardware, least CPU"),
@@ -943,7 +975,7 @@ impl eframe::App for SubmarineApp {
                 });
 
                 ui.add_space(4.0);
-                ui.label("Isolation mode");
+                ui.label(egui::RichText::new("Isolation mode").strong().size(16.0));
                 egui::ComboBox::from_id_salt("mode")
                     .selected_text(self.settings.mode.label())
                     .show_ui(ui, |ui| {
@@ -957,7 +989,7 @@ impl eframe::App for SubmarineApp {
                     });
 
                 ui.add_space(4.0);
-                ui.label("Input device");
+                ui.label(egui::RichText::new("Input device").strong().size(16.0));
                 let selected = self
                     .settings
                     .input_device
@@ -1039,7 +1071,7 @@ impl eframe::App for SubmarineApp {
 
                 ui.add_space(8.0);
                 ui.separator();
-                ui.label("Voice enrollment");
+                ui.label(egui::RichText::new("Voice enrollment").strong().size(16.0));
                 ui.horizontal(|ui| {
                     let recording = self.recorder.is_some();
                     let label = if recording {

@@ -376,7 +376,11 @@ fn main() -> Result<()> {
         let frame = SAMPLE_RATE * frame_ms / 1000;
         let mut input_resampler =
             FixedOutputSincResampler::new(input_rate, SAMPLE_RATE as u32, frame)?;
-        let output_frame = output_rate as usize * frame_ms / 1000;
+        let output_resample_ms: usize = std::env::var("OUTPUT_RESAMPLE_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(5);
+        let output_frame = (output_rate as usize * output_resample_ms / 1000).max(4);
         let mut output_resampler =
             FixedOutputSincResampler::new(SAMPLE_RATE as u32, output_rate, output_frame)?;
         let mut drift = QueueDrift::new(

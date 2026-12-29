@@ -296,6 +296,19 @@ mod tests {
     }
 
     #[test]
+    fn small_output_chunks_do_not_wait_for_a_full_inference_frame() {
+        let mut resampler = FixedOutputSincResampler::new(16_000, 48_000, 240).unwrap();
+        let input = vec![0.25f32; 256];
+        let mut output = Vec::new();
+        resampler.process(&input, &mut output).unwrap();
+        assert!(
+            output.len() >= 240,
+            "expected first small output block, got {}",
+            output.len()
+        );
+    }
+
+    #[test]
     fn identity_rate_output_still_applies_drift_correction() {
         let input = vec![0.25f32; 320];
         let mut neutral = FixedOutputSincResampler::new(16_000, 16_000, 320).unwrap();

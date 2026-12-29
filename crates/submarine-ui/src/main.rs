@@ -926,6 +926,16 @@ impl eframe::App for SubmarineApp {
                                     .map(|n| n.to_string_lossy().to_string())
                                     .unwrap_or_default()
                             );
+                            // A running engine still carries the deleted
+                            // voice's isolation stream: without a restart it
+                            // keeps passing that voice after the UI reported
+                            // it removed. Restart so deletion takes effect.
+                            if self.engine.is_some() {
+                                self.stop_engine();
+                                self.start_engine();
+                                self.enrollment_status
+                                    .push_str(" — engine restarted to apply");
+                            }
                         }
                         Err(error) => {
                             self.enrollment_status = format!("delete failed: {error}");
@@ -998,7 +1008,14 @@ fn enrollment_argument(mode: IsolationMode) -> PathBuf {
         IsolationMode::Individual => enrollment_path(),
         IsolationMode::GroupNoFilter => PathBuf::from("passthrough"),
         IsolationMode::Group => {
-            let mut members = vec![enrollment_path()];
+            // Every member is conditional, the primary included: users can
+            // delete their own enrollment while keeping the group, and a
+            // missing file in this list aborts engine startup.
+            let mut members = Vec::new();
+            let primary = enrollment_path();
+            if primary.exists() {
+                members.push(primary);
+            }
             let dir = private_config_dir();
             for index in 2..=8 {
                 let member = dir.join(format!("enrollment_{index}.wav"));

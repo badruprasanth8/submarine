@@ -583,26 +583,36 @@ fn main() -> Result<()> {
         inference_threads,
         plan.reason
     );
-    let mut model = VoxLock::load(
-        Path::new(&dylib),
-        Path::new(&model_dir),
-        &chunk_file,
-        inference_threads,
-    )?;
     // Group mode: comma-separated enrollment files run one isolation stream
     // per member; outputs are summed. See docs/enrollment-modes.md for why
     // enrollment-tensor averaging is not viable.
     // "passthrough" is the group-no-filter mode: raw mic through gain staging.
-    let enrollment_paths: Vec<&str> = if enrollment_path == "passthrough" {
+    let passthrough = enrollment_path == "passthrough";
+    let enrollment_paths: Vec<&str> = if passthrough {
         Vec::new()
     } else {
         enrollment_path.split(',').collect()
+    };
+    // Passthrough needs no neural model: the raw-microphone fallback must
+    // still start when model files or the ONNX Runtime library are missing.
+    let mut model = if passthrough {
+        None
+    } else {
+        Some(VoxLock::load(
+            Path::new(&dylib),
+            Path::new(&model_dir),
+            &chunk_file,
+            inference_threads,
+        )?)
     };
     let mut streams = Vec::new();
     for path in &enrollment_paths {
         let audio = read_wav(Path::new(path.trim()))?;
         let sample = fit_enrollment_sample(&audio)?;
-        streams.push(IsolationStream::new(&mut model, &sample)?);
+        let model_ref = model
+            .as_mut()
+            .ok_or_else(|| anyhow!("model required for enrollment"))?;
+        streams.push(IsolationStream::new(model_ref, &sample)?);
     }
     if streams.len() > 1 {
         println!("group_enrollment members={}", streams.len());
@@ -623,16 +633,23 @@ fn main() -> Result<()> {
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut streams = streams;
-        let frame = SAMPLE_RATE * frame_ms / 1000;
+        // Passthrough keeps the microphone's native rate end to end so the
+        // no-filter mode does not lose frequencies above 8 kHz.
+        let processing_rate = if streams.is_empty() {
+            input_rate
+        } else {
+            SAMPLE_RATE as u32
+        };
+        let frame = processing_rate as usize * frame_ms / 1000;
         let mut input_resampler =
-            FixedOutputSincResampler::new(input_rate, SAMPLE_RATE as u32, frame)?;
+            FixedOutputSincResampler::new(input_rate, processing_rate, frame)?;
         let output_resample_ms: usize = std::env::var("OUTPUT_RESAMPLE_MS")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(5);
         let output_frame = (output_rate as usize * output_resample_ms / 1000).max(4);
         let mut output_resampler =
-            FixedOutputSincResampler::new(SAMPLE_RATE as u32, output_rate, output_frame)?;
+            FixedOutputSincResampler::new(processing_rate, output_rate, output_frame)?;
         let mut drift = QueueDrift::new(
             prefill + output_rate as usize * frame_ms / 2000,
             output_rate,
@@ -701,7 +718,10 @@ fn main() -> Result<()> {
                     None
                 };
                 for stream in &mut streams {
-                    let member = stream.push(&mut model, &input_frame, 100)?;
+                    let model_ref = model
+                        .as_mut()
+                        .ok_or_else(|| anyhow!("model missing for isolation stream"))?;
+                    let member = stream.push(model_ref, &input_frame, 100)?;
                     match &mut rendered {
                         None => rendered = Some(member),
                         Some(acc) => {
@@ -727,7 +747,7 @@ fn main() -> Result<()> {
                 let ppm = drift.update(
                     queued,
                     output_rate,
-                    rendered.len() as f64 / SAMPLE_RATE as f64,
+                    rendered.len() as f64 / processing_rate as f64,
                 );
                 output_resampler.set_correction_ppm(ppm);
             }

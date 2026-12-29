@@ -110,7 +110,9 @@ fn main() -> Result<()> {
         .or_else(|| std::env::var("FRAME_MS").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(plan.frame_ms);
 
-    for input_path in [mix_path, enroll_path] {
+    let mut input_paths = vec![mix_path];
+    input_paths.extend(enroll_path.split(',').map(str::trim));
+    for input_path in input_paths {
         if same_file_path(Path::new(input_path), Path::new(out_path)) {
             return Err(anyhow!(
                 "output path {} would overwrite input {}; choose a separate output file",

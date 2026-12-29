@@ -127,7 +127,8 @@ input_play_timeout=$((input_seconds + 3))
 if ((input_play_timeout < 5)); then
   input_play_timeout=5
 fi
-PULSE_SINK=fake_mic_feed timeout "${input_play_timeout}s" paplay "$input_wav" >/dev/null 2>&1 || true
+playback_status=0
+PULSE_SINK=fake_mic_feed timeout "${input_play_timeout}s" paplay "$input_wav" >/dev/null 2>&1 || playback_status=$?
 wait "$record_pid" || true
 live_status=0
 wait "$live_pid" || live_status=$?
@@ -138,6 +139,10 @@ if ((live_status != 0)); then
   cat live_test.log >&2
   echo "submarine-live failed with status $live_status" >&2
   exit "$live_status"
+fi
+if ((playback_status != 0)); then
+  echo "input playback failed or was truncated before completion (status $playback_status); refusing to pass a partial-input validation run" >&2
+  exit 1
 fi
 if [[ ! -s live_capture.raw ]]; then
   echo "smoke test produced no captured audio" >&2

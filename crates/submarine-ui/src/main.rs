@@ -388,6 +388,12 @@ impl SubmarineApp {
             self.device_state,
             self.restart_attempts
         ));
+        // The running engine can lag the settings dropdown: the report must
+        // name the configuration the problem actually happened with, not
+        // only the pending one.
+        if let Some(mode) = self.engine_mode {
+            report.push_str(&format!("engine started with mode: {mode:?}\n"));
+        }
         report.push_str(&format!(
             "settings: profile={:?} mode={:?} enrichment={} start_with_computer={} engine_enabled={}\n",
             self.settings.profile,
@@ -414,14 +420,27 @@ impl SubmarineApp {
                 self.devices.join(", ")
             }
         ));
+        // Group mode keeps working on member recordings after the primary
+        // is deleted — count them or the report misreads a working setup as
+        // unenrolled. Model presence is re-checked live: users download the
+        // models with the app open, and the cached flag only refreshes at
+        // launch or manual engine start.
+        let member_count = (2..=8)
+            .filter(|index| {
+                private_config_dir()
+                    .join(format!("enrollment_{index}.wav"))
+                    .exists()
+            })
+            .count();
         report.push_str(&format!(
-            "enrollment: {} model files: {}\n",
+            "enrollment: {} (group members: {}) model files: {}\n",
             if enrollment_path().exists() {
                 "present"
             } else {
                 "missing"
             },
-            if self.model_missing {
+            member_count,
+            if model_files_missing() {
                 "missing"
             } else {
                 "present"

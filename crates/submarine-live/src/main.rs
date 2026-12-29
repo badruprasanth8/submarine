@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    FixedOutputSincResampler, IsolationStream, PerformanceProfile, SAMPLE_RATE, VoxLock,
-    detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
+    FixedOutputSincResampler, IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE,
+    VoxLock, detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
     resolve_profile_plan,
 };
 
@@ -605,6 +605,7 @@ fn main() -> Result<()> {
     let input_dropped = Arc::new(AtomicU64::new(0));
     let worker_stop = stop.clone();
     let worker_input_dropped = input_dropped.clone();
+    let mut gain = OutputGain::new();
     let worker = thread::spawn(move || -> Result<_> {
         let mut model = model;
         let mut stream = stream;
@@ -684,6 +685,7 @@ fn main() -> Result<()> {
                 processed_samples += frame as u64;
                 rendered_output.clear();
                 output_resampler.process(&rendered, &mut rendered_output)?;
+                gain.apply(&mut rendered_output);
                 output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
                 saw_rendered_output |= !rendered_output.is_empty();
                 let queued = output_capacity.saturating_sub(output_tx.slots());

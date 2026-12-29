@@ -61,6 +61,11 @@ struct Settings {
     profile: Profile,
     mode: IsolationMode,
     input_device: Option<String>,
+    /// Meeting-app output routing: None means the automatic Linux virtual
+    /// microphone; a name selects a concrete output device (e.g. a virtual
+    /// cable's playback side on Windows/macOS).
+    #[serde(default)]
+    output_device: Option<String>,
     start_with_computer: bool,
     minimize_to_tray: bool,
     /// serde(default) so settings saved before this field existed still
@@ -79,6 +84,7 @@ impl Default for Settings {
             profile: Profile::Balanced,
             mode: IsolationMode::Individual,
             input_device: None,
+            output_device: None,
             start_with_computer: false,
             minimize_to_tray: true,
             enrichment: true,
@@ -125,7 +131,6 @@ impl Settings {
 
 enum EngineEvent {
     Line(String),
-    Exited,
 }
 
 struct Engine {
@@ -156,6 +161,10 @@ impl Engine {
                 .map(|candidate| candidate.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "submarine-live".to_string())
         });
+        let output_argument = settings
+            .output_device
+            .clone()
+            .unwrap_or_else(|| "virtual".to_string());
         let mut command = Command::new(binary);
         command
             .arg(enrollment_argument(settings.mode))
@@ -163,8 +172,9 @@ impl Engine {
             .arg("0")
             .arg("default")
             // Production output: user-session virtual microphone that
-            // meeting apps select as their input.
-            .arg("virtual")
+            // meeting apps select as their input, or an explicit output
+            // device (virtual cable playback side on Windows/macOS).
+            .arg(output_argument)
             .env("SUBMARINE_PROFILE", settings.profile.as_env())
             .env(
                 "SUBMARINE_ENRICH",
@@ -492,9 +502,6 @@ impl SubmarineApp {
                         self.engine_log.remove(0);
                     }
                 }
-                EngineEvent::Exited => {
-                    self.device_state = "stopped".to_string();
-                }
             }
         }
     }
@@ -627,6 +634,20 @@ fn start_enrollment_recording(device_name: Option<&str>) -> anyhow::Result<Enrol
         samples,
         source_rate,
     })
+}
+
+fn enumerate_output_devices() -> Vec<String> {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let host = cpal::default_host();
+    let mut names = Vec::new();
+    if let Ok(devices) = host.output_devices() {
+        for device in devices {
+            if let Ok(name) = device.name() {
+                names.push(name);
+            }
+        }
+    }
+    names
 }
 
 fn enumerate_input_devices() -> Vec<String> {
@@ -903,6 +924,44 @@ impl eframe::App for SubmarineApp {
                 if ui.button("Refresh devices").clicked() {
                     self.devices = enumerate_input_devices();
                 }
+
+                ui.add_space(4.0);
+                ui.label("Output device");
+                let output_selected = self
+                    .settings
+                    .output_device
+                    .clone()
+                    .unwrap_or_else(|| "virtual microphone (auto)".to_string());
+                egui::ComboBox::from_id_salt("output_device")
+                    .selected_text(output_selected)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(
+                                self.settings.output_device.is_none(),
+                                "virtual microphone (auto)",
+                            )
+                            .clicked()
+                        {
+                            self.settings.output_device = None;
+                            self.settings.save();
+                        }
+                        for device in enumerate_output_devices() {
+                            if ui
+                                .selectable_label(
+                                    self.settings.output_device.as_deref()
+                                        == Some(device.as_str()),
+                                    &device,
+                                )
+                                .clicked()
+                            {
+                                self.settings.output_device = Some(device);
+                                self.settings.save();
+                            }
+                        }
+                    });
+                ui.label(
+                    "Pick your virtual cable's playback device on Windows/macOS;                      the automatic virtual microphone is Linux-only",
+                );
 
                 ui.add_space(8.0);
                 ui.separator();

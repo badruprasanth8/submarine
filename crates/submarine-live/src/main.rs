@@ -884,7 +884,17 @@ fn main() -> Result<()> {
     }
 
     let mut virtual_mic = None;
-    let output_sink = if output_sink == "virtual" {
+    let output_sink = if output_sink == "virtual" && cfg!(not(target_os = "linux")) {
+        // The user-session virtual microphone is implemented with
+        // PulseAudio/PipeWire module-*/pw-cli objects, which exist only on
+        // Linux. Elsewhere fall back to the default output with a clear
+        // warning — the user should pick their virtual cable's playback
+        // device explicitly instead.
+        eprintln!(
+            "warning: 'virtual' output requires Linux; using the default output device — select your virtual cable device explicitly"
+        );
+        "default"
+    } else if output_sink == "virtual" {
         virtual_mic = Some(VirtualMic::create()?);
         // Give the audio server a moment to publish the new devices.
         thread::sleep(Duration::from_millis(300));
@@ -905,9 +915,15 @@ fn main() -> Result<()> {
             .default_output_device()
             .ok_or_else(|| anyhow!("no output device"))?,
         (None, name) => {
-            return Err(anyhow!(
-                "named output route '{name}' requires the PulseAudio/PipeWire 'pulse' output device"
-            ));
+            // Non-Linux platforms have no 'pulse' device: resolve named
+            // outputs directly so a virtual cable's playback side (e.g.
+            // 'CABLE Input' on Windows) can be selected. This is the
+            // user-mode half of the Windows/macOS virtual-mic design in
+            // docs/virtual-devices.md.
+            output_host
+                .output_devices()?
+                .find(|device| device.name().is_ok_and(|n| n == name))
+                .ok_or_else(|| anyhow!("no output device named '{name}'"))?
         }
     };
 

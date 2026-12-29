@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use submarine_core::{
     FixedOutputSincResampler, IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE,
     VoxLock, detect_hardware, fit_enrollment_sample, read_wav, resolve_available_chunk_file,
@@ -859,7 +859,6 @@ fn main() -> Result<()> {
     // source can be Submarine's own virtual microphone (newest source wins
     // on several servers). Capturing it loops processed output back as
     // input and the watchdog never fires because callbacks look healthy.
-    let mut input_source = input_source;
     // A PULSE_SOURCE already present in the environment is an explicit
     // capture route chosen outside Submarine; the guard must not override it.
     let external_route = std::env::var("PULSE_SOURCE")
@@ -874,7 +873,6 @@ fn main() -> Result<()> {
                         "warning: default source '{default_name}' is Submarine's own output, capturing '{real}' instead"
                     );
                     unsafe { std::env::set_var("PULSE_SOURCE", &real) };
-                    input_source = Box::leak(real.into_boxed_str());
                 }
                 None => {
                     eprintln!(
@@ -1056,6 +1054,9 @@ fn main() -> Result<()> {
                 .unwrap_or(120usize)
             / 1000;
 
+        let mut load_ema = -1.0f64;
+        let mut load_windows = 0u64;
+        let mut load_warned = false;
         while !worker_stop.load(Ordering::Acquire) {
             let available = input_rx.slots();
             if available == 0 {
@@ -1092,6 +1093,7 @@ fn main() -> Result<()> {
             frame_input.extend_from_slice(&converted);
 
             while frame_input.len() >= frame {
+                let frame_started = Instant::now();
                 let input_frame: Vec<f32> = frame_input.drain(..frame).collect();
                 input_quality.observe(&input_frame);
                 let mut rendered: Option<Vec<f32>> = if streams.is_empty() {
@@ -1139,6 +1141,27 @@ fn main() -> Result<()> {
                     rendered.len() as f64 / processing_rate as f64,
                 );
                 output_resampler.set_correction_ppm(ppm);
+
+                // Adaptive-load telemetry: whole-iteration cost versus the
+                // frame budget, EMA-smoothed. Sustained RTF above 0.7 means
+                // this machine cannot sustain the current profile — warn once
+                // so the user (or the UI surfacing device_state) can drop to
+                // a lighter profile instead of discovering choppy audio.
+                let frame_budget = Duration::from_secs_f64(frame as f64 / processing_rate as f64);
+                let cost = frame_started.elapsed().as_secs_f64() / frame_budget.as_secs_f64();
+                load_ema = if load_ema < 0.0 {
+                    cost
+                } else {
+                    0.95 * load_ema + 0.05 * cost
+                };
+                load_windows += 1;
+                if load_windows >= 250 && load_ema > 0.7 && !load_warned {
+                    load_warned = true;
+                    eprintln!(
+                        "warning: processing load is at {:.0}% of the frame budget; audio will glitch — switch to a lighter performance profile",
+                        load_ema * 100.0
+                    );
+                }
             }
         }
         Ok((

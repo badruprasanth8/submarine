@@ -8,6 +8,16 @@ for pattern in sink_name=fake_mic_feed sink_name=clearvoice_feed source_name=cle
     done
 done
 
+if command -v pw-cli >/dev/null 2>&1; then
+  pw_nodes="$(pw-cli ls Node 2>/dev/null || true)"
+  printf '%s\n' "$pw_nodes" | awk '
+    /^[[:space:]]*id / { id=$2; gsub(",", "", id) }
+    /node.name = "clearvoice_microphone"/ { print id }
+  ' | while read -r node_id; do
+    pw-cli destroy "$node_id" 2>/dev/null || true
+  done
+fi
+
 pactl load-module module-null-sink \
   sink_name=fake_mic_feed \
   rate=48000 channels=1 \

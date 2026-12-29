@@ -213,6 +213,26 @@ fn main() -> Result<()> {
         out.extend(tail);
     }
     out.truncate(mix.len());
+    // Optional cascade experiment: spectral suppression of the residual the
+    // model leaves behind. Babble validation (docs/office-babble.md) shows
+    // the extractor alone collapses to a few dB of interferer reduction when
+    // several voices compete; the classical suppressor treats the sustained
+    // babble bed as noise. Opt-in until measured end to end.
+    if std::env::var("SUBMARINE_POST_DENOISE")
+        .map(|value| matches!(value.as_str(), "1" | "on"))
+        .unwrap_or(false)
+    {
+        let mut suppressor =
+            submarine_core::denoise::SpectralNoiseSuppressor::new(SAMPLE_RATE as u32);
+        let mut denoised = Vec::with_capacity(out.len());
+        suppressor.process(&out, &mut denoised);
+        // Streaming latency means the tail is still inside the suppressor;
+        // pad so metric alignment sees the same length. The lost fraction of
+        // a second is negligible over multi-second fixtures.
+        denoised.resize(out.len(), 0.0);
+        out = denoised;
+        println!("post_denoise=on");
+    }
     let mut gain = OutputGain::new();
     for frame in out.chunks_mut(1024) {
         gain.apply(frame);

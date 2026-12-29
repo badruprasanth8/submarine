@@ -55,6 +55,8 @@ A PipeWire-native virtual source topology was also validated as a proof of path 
 
 The telemetry now distinguishes output callback frames from actually consumed frames so future runs can separate buffering silence from real device consumption. Very small requested buffers are not assumed to be valid: a rejected 5 ms input buffer is probed before startup and falls back to the backend default rather than failing the microphone stream. Buffer duration is calculated from the negotiated device rate, not merely the preferred rate.
 
+The `Audio validation` GitHub Actions workflow automates the short Linux smoke path on every pull request. It generates deterministic speech-like fixtures, starts an isolated PulseAudio daemon, runs the virtual-microphone harness, enforces zero drops/underruns plus latency/envelope/inference budgets, runs the model benchmark matrix, and uploads captures/logs/metrics as artifacts. These fixtures are pipeline-validation signals, not production voice-quality evidence. The workflow still runs on virtual null-sink clocks, so hardware-gated long-duration drift validation remains separate.
+
 This is not proof of production-ready platform behavior. Zoom/Teams desktop clients, real microphones, PipeWire behavior, precise latency measurement, and robust long-run clock recovery still need validation.
 
 ### Legacy CPU proxy

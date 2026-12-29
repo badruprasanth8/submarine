@@ -1,0 +1,145 @@
+name: Audio validation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  linux-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install audio and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev pulseaudio pulseaudio-utils ffmpeg python3-numpy
+
+      - name: Generate deterministic validation audio
+        run: python3 scripts/generate-validation-audio.py validation-audio
+
+      - name: Cache x7 model files
+        uses: actions/cache@v4
+        with:
+          path: models/x7-longcall
+          key: x7-longcall-v1
+
+      - name: Download x7 model files
+        run: |
+          if [[ ! -f models/x7-longcall/chunk_int8.ort ]]; then
+            ./scripts/download-models.sh models/x7-longcall
+          fi
+
+      - name: Download ONNX Runtime runtime library
+        run: |
+          ort_dir="$RUNNER_TEMP/onnxruntime"
+          mkdir -p "$ort_dir"
+          python3 -m pip download -q --only-binary=:all: --no-deps -d "$ort_dir" onnxruntime==1.32.0
+          wheel="$(find "$ort_dir" -maxdepth 1 -name 'onnxruntime-*.whl' | head -n 1)"
+          python3 -m zipfile -e "$wheel" "$ort_dir/extracted"
+          library="$(find "$ort_dir/extracted" -path '*/onnxruntime/capi/libonnxruntime.so.*' | head -n 1)"
+          if [[ -z "$library" ]]; then
+            echo "ONNX Runtime shared library was not found in the downloaded wheel" >&2
+            exit 1
+          fi
+          echo "ORT_DYLIB_PATH=$library" >> "$GITHUB_ENV"
+
+      - name: Start isolated PulseAudio daemon
+        run: |
+          pulse_runtime="$RUNNER_TEMP/pulse-runtime"
+          mkdir -p "$pulse_runtime"
+          chmod 700 "$pulse_runtime"
+          env -u DBUS_SESSION_BUS_ADDRESS \
+            XDG_RUNTIME_DIR="$pulse_runtime" \
+            PULSE_RUNTIME_PATH="$pulse_runtime/pulse" \
+            pulseaudio -D --exit-idle-time=-1 \
+            --log-target=file:"$RUNNER_TEMP/pulseaudio.log"
+          echo "XDG_RUNTIME_DIR=$pulse_runtime" >> "$GITHUB_ENV"
+          echo "PULSE_SERVER=unix:$pulse_runtime/pulse/native" >> "$GITHUB_ENV"
+          ready=0
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR="$pulse_runtime" \
+              PULSE_SERVER="unix:$pulse_runtime/pulse/native" pactl info >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.3
+          done
+          if ((ready == 0)); then
+            echo "PulseAudio daemon did not become ready" >&2
+            cat "$RUNNER_TEMP/pulseaudio.log" >&2 2>/dev/null || true
+            exit 1
+          fi
+
+      - name: Run live virtual-microphone validation
+        run: |
+          mkdir -p validation-artifacts
+          set +e
+          ./scripts/test-linux-live.sh \
+            validation-audio/target_enroll.wav \
+            validation-audio/input_mixture.wav \
+            10 2>&1 | tee validation-artifacts/live_stdout.log
+          status=${PIPESTATUS[0]}
+          set -e
+          for file in live_test.log live_capture.raw live_capture.wav; do
+            cp "$file" validation-artifacts/ 2>/dev/null || true
+          done
+          if ((status != 0)); then
+            echo "live validation harness failed with status $status" >&2
+            exit "$status"
+          fi
+
+      - name: Check live validation metrics
+        run: |
+          python3 scripts/check-live-validation.py \
+            --stdout validation-artifacts/live_stdout.log \
+            --engine-log validation-artifacts/live_test.log \
+            --json-out validation-artifacts/validation-metrics.json \
+            --capture-raw validation-artifacts/live_capture.raw \
+            --min-capture-s 7 \
+            --min-processed-s 5 \
+            --max-latency-ms 250 \
+            --min-envelope-score 0.5 \
+            --max-inference-p95-ms 20
+
+      - name: Run benchmark matrix
+        run: |
+          ./scripts/benchmark-matrix.sh \
+            validation-audio/input_mixture.wav \
+            validation-audio/target_enroll.wav \
+            validation-artifacts/benchmark-matrix
+
+      - name: Write validation summary
+        if: always()
+        run: |
+          {
+            echo "## Linux audio validation"
+            echo
+            if [[ -f validation-artifacts/validation-metrics.json ]]; then
+              echo '```json'
+              cat validation-artifacts/validation-metrics.json
+              echo '```'
+            else
+              echo "validation-metrics.json was not produced"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload validation artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-audio-validation
+          path: |
+            validation-artifacts/**
+            validation-audio/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop PulseAudio daemon
+        if: always()
+        run: pactl exit 2>/dev/null || true

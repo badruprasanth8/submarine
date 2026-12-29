@@ -131,3 +131,14 @@ non-silent audio, and envelope correlation with the input mixture, so the run
 fails if the browser captured silence or the wrong device. This proves WebRTC
 consumers can use the virtual microphone; it does not yet validate the actual
 Zoom/Teams desktop clients.
+
+## Offline quality validation
+
+`scripts/test-offline-quality.sh` runs the enhancer offline over the
+deterministic fixtures and `scripts/check-offline-quality.py` gates objective
+metrics: interferer attenuation, noise attenuation, and enrolled-target
+retention. SI-SDR is reported informationally only: the synthetic sources are
+perfectly periodic, so lossy neural reconstruction is penalized far beyond
+perceptual relevance. Reference measurements on the current fixtures:
+interferer attenuation about -42 dB, noise attenuation about -27 dB, target
+retention about +0.5 dB.

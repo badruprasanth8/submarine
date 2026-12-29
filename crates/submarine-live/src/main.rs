@@ -590,7 +590,13 @@ impl VirtualMic {
     }
 
     /// Returns (pid, sink module id, source module id) when parseable.
+    /// Ownership state is only trusted inside XDG_RUNTIME_DIR, which is
+    /// per-user with 0700 permissions by specification; the /tmp fallback is
+    /// shared and another local account could forge a record that makes a
+    /// restarted engine skip cleanup, so there the engine adopts without
+    /// ownership instead (never unloads — same outcome as a hard kill).
     fn read_owner() -> Option<(u32, Option<String>, Option<String>)> {
+        std::env::var("XDG_RUNTIME_DIR").ok()?;
         let content = std::fs::read_to_string(Self::ownership_path()).ok()?;
         let mut fields = content.split_whitespace();
         let pid = fields.next()?.parse().ok()?;
@@ -599,6 +605,9 @@ impl VirtualMic {
     }
 
     fn write_owner(sink: Option<&str>, source: Option<&str>) {
+        if std::env::var("XDG_RUNTIME_DIR").is_err() {
+            return;
+        }
         let content = format!(
             "{} {} {}",
             std::process::id(),
@@ -840,7 +849,10 @@ fn main() -> Result<()> {
     // on several servers). Capturing it loops processed output back as
     // input and the watchdog never fires because callbacks look healthy.
     let mut input_source = input_source;
-    if input_device_name == "pulse" && input_source == "default" {
+    // A PULSE_SOURCE already present in the environment is an explicit
+    // capture route chosen outside Submarine; the guard must not override it.
+    let external_route = std::env::var("PULSE_SOURCE").is_ok();
+    if input_device_name == "pulse" && input_source == "default" && !external_route {
         let default_name = pactl_default_source_name().unwrap_or_default();
         if default_name.contains("clearvoice") {
             match pactl_first_real_source() {

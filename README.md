@@ -75,6 +75,7 @@ Important output fields:
 - `rtf`: processing time divided by audio duration. Below 1 means it can theoretically keep up.
 - `p50_ms`, `p95_ms`, `max_ms`: per-inference latency.
 - `cpu`, `logical_cores`, `memory_total_mib`, `cpu_features`: machine capability context.
+- `runtime_plan`: automatic CPU tier/model/frame selection.
 - `target`, `chunk_file`, `packet_ms`: benchmark configuration.
 
 ## Linux live smoke test

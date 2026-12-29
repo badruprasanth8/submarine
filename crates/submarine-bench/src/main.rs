@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use submarine_core::{
     IsolationStream, SAMPLE_RATE, VoxLock, detect_hardware, fit_enrollment_sample, read_wav,
-    write_wav,
+    recommend_runtime_plan, write_wav,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -39,7 +39,12 @@ fn main() -> Result<()> {
         .get(3)
         .map(String::as_str)
         .unwrap_or("benchmark_output.wav");
-    let packet_ms: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let hardware = detect_hardware();
+    let plan = recommend_runtime_plan(&hardware);
+    let packet_ms: usize = args
+        .get(4)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(plan.frame_ms);
 
     for input_path in [mix_path, enroll_path] {
         if same_file_path(Path::new(input_path), Path::new(out_path)) {
@@ -53,11 +58,11 @@ fn main() -> Result<()> {
 
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
     let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
-    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| "chunk_q8_mlp.ort".to_string());
+    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| plan.chunk_file.to_string());
     let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(1);
+        .unwrap_or(plan.inference_threads);
     let mut model = VoxLock::load(
         Path::new(&dylib),
         Path::new(&model_dir),
@@ -65,13 +70,22 @@ fn main() -> Result<()> {
         inference_threads,
     )?;
 
-    let hardware = detect_hardware();
     println!("cpu={}", hardware.cpu_label);
     println!("logical_cores={}", hardware.logical_cores);
     if let Some(memory_kib) = hardware.total_memory_kib {
         println!("memory_total_mib={}", memory_kib / 1024);
     }
     println!("cpu_features={}", hardware.feature_csv());
+    println!(
+        "runtime_plan={} reason={} accelerator_candidates={}",
+        plan.tier.as_str(),
+        plan.reason,
+        if plan.accelerator_candidates.is_empty() {
+            "none".to_string()
+        } else {
+            plan.accelerator_candidates.join(",")
+        }
+    );
     println!(
         "target={} {} model_dir={} chunk_file={} packet_ms={} threads={} hop={}",
         hardware.os,

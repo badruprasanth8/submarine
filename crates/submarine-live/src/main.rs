@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 use submarine_core::{
-    IsolationStream, SAMPLE_RATE, StreamingLinearResampler, VoxLock, fit_enrollment_sample,
-    read_wav,
+    IsolationStream, SAMPLE_RATE, StreamingLinearResampler, VoxLock, detect_hardware,
+    fit_enrollment_sample, read_wav, recommend_runtime_plan,
 };
 
 struct QueueDrift {
@@ -178,10 +178,12 @@ fn main() -> Result<()> {
         .map(String::as_str)
         .unwrap_or("fake_mic_feed.monitor");
     let output_sink = args.get(4).map(String::as_str).unwrap_or("clearvoice_feed");
+    let hardware = detect_hardware();
+    let plan = recommend_runtime_plan(&hardware);
     let frame_ms: usize = std::env::var("FRAME_MS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(20);
+        .unwrap_or(plan.frame_ms);
     let prefill_ms: usize = std::env::var("PREFILL_MS")
         .ok()
         .and_then(|s| s.parse().ok())
@@ -242,11 +244,19 @@ fn main() -> Result<()> {
 
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
     let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
-    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| "chunk_q8_mlp.ort".to_string());
+    let chunk_file = std::env::var("CHUNK_FILE").unwrap_or_else(|_| plan.chunk_file.to_string());
     let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
         .ok()
         .and_then(|s| s.parse().ok())
-        .unwrap_or(1);
+        .unwrap_or(plan.inference_threads);
+    println!(
+        "runtime_plan={} chunk_file={} frame_ms={} threads={} reason={}",
+        plan.tier.as_str(),
+        chunk_file,
+        frame_ms,
+        inference_threads,
+        plan.reason
+    );
     let mut model = VoxLock::load(
         Path::new(&dylib),
         Path::new(&model_dir),

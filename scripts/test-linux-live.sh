@@ -74,13 +74,14 @@ with wave.open(sys.argv[2], "wb") as wav:
     wav.writeframes(b"\0\0" * 16_000 * seconds)
 PY
 
-MODEL_DIR="${MODEL_DIR:-models/x7-longcall}" \
-CHUNK_FILE="${CHUNK_FILE:-chunk_q8_mlp.ort}" \
-VOXLOCK_THREADS="${VOXLOCK_THREADS:-1}" \
-FRAME_MS="${FRAME_MS:-20}" \
-PREFILL_MS="${PREFILL_MS:-40}" \
-./target/release/submarine-live "$enrollment" "$seconds" fake_mic_feed.monitor clearvoice_feed \
-  >live_test.log 2>&1 &
+env_args=()
+for variable in MODEL_DIR CHUNK_FILE VOXLOCK_THREADS FRAME_MS PREFILL_MS; do
+  if [[ -n "${!variable:-}" ]]; then
+    env_args+=("$variable=${!variable}")
+  fi
+done
+env "${env_args[@]}" ./target/release/submarine-live "$enrollment" "$seconds" \
+  fake_mic_feed.monitor clearvoice_feed >live_test.log 2>&1 &
 live_pid=$!
 PULSE_SINK=fake_mic_feed paplay "$silence_wav" >/dev/null 2>&1 &
 

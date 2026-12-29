@@ -76,6 +76,17 @@ Therefore acceleration must be judged by measured end-to-end latency, RTF, dropo
 7. Drop to a cheaper model/backend if sustained RTF or p95 latency crosses threshold.
 8. Never require the user to understand execution providers.
 
+## Current implementation state
+
+`submarine-core::recommend_runtime_plan` now implements the first CPU-first tier selection:
+
+- x86 machines without AVX2, with no more than two cores, or with under 6 GB RAM use `chunk_q8_mlp.ort`, 40 ms frames, and one inference thread.
+- AVX2 x86 machines currently default to `chunk_int8.ort`, 20 ms frames, and one inference thread because int8 measured faster on the development VM.
+- ARM64 currently uses the smaller q8mlp model until NEON/FP16 measurements exist on-device.
+- AVX-512 FP16, ARM FP16, GPU, and NPU are marked as probe candidates only; they are not used without micro-benchmarking, output validation, and fallback.
+
+The benchmark and Linux live prototype both use this plan unless explicit environment overrides are supplied. This is the first adaptive layer, not yet the full execution-provider abstraction.
+
 ## Memory strategy
 
 - Use one streaming model instance per microphone stream.

@@ -858,6 +858,26 @@ struct EnrollmentRecorder {
     total_samples: Arc<std::sync::atomic::AtomicU64>,
 }
 
+/// Engine warning tokens are machine-stable identifiers; users need the
+/// plain-language meaning and the action that fixes it. Unknown tokens render
+/// nothing rather than a wrong guess — the raw token remains visible in the
+/// engine log for diagnosis.
+fn friendly_input_warning(token: &str) -> Option<&'static str> {
+    match token.trim() {
+        "bluetooth_bandwidth_risk" => Some(
+            "wireless headset detected — Bluetooth bandwidth limits voice quality; a wired or USB microphone sounds better",
+        ),
+        "clipping" => Some("microphone is clipping — move farther away or lower the input volume"),
+        "low_input_level" => {
+            Some("microphone signal is very quiet — move closer or raise the input volume")
+        }
+        "high_noise_floor" => {
+            Some("high noise even in quiet moments — check the room or lower microphone gain")
+        }
+        _ => None,
+    }
+}
+
 /// Live microphone level bar: rises instantly with the signal, decays
 /// smoothly between capture chunks. Green in the speech range, amber at
 /// the clipping edge.
@@ -1923,6 +1943,27 @@ impl eframe::App for SubmarineApp {
                     // between updates needs its own repaint clock.
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(500));
+
+                    // Actionable warnings in plain language, right where the
+                    // user is looking mid-call — the debug token form stays
+                    // in the engine log for diagnosis.
+                    if self.input_warnings != "none" {
+                        for token in self.input_warnings.clone().split(',') {
+                            if let Some(message) = friendly_input_warning(token) {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("warning:")
+                                            .strong()
+                                            .color(egui::Color32::from_rgb(230, 180, 60)),
+                                    );
+                                    // Sentences exceed the default window
+                                    // width; wrap instead of clipping the
+                                    // action the user needs to read.
+                                    ui.add(egui::Label::new(message).wrap());
+                                });
+                            }
+                        }
+                    }
                 }
 
                 // Passthrough mode (group, no voice filter) never loads the
@@ -2261,7 +2302,6 @@ impl eframe::App for SubmarineApp {
 
                 ui.add_space(8.0);
                 ui.separator();
-                ui.label(format!("input warnings: {}", self.input_warnings));
                 ui.horizontal(|ui| {
                     if ui
                         .button("Copy diagnostics")

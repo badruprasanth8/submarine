@@ -942,7 +942,7 @@ fn main() -> Result<()> {
         output_format
     );
 
-    let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_else(|_| "libonnxruntime.so".to_string());
+    let dylib = submarine_core::runtime::resolve_ort_dylib();
     let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
     let chunk_file = std::env::var("CHUNK_FILE")
         .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));

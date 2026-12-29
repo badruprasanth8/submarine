@@ -100,6 +100,8 @@ jobs:
             --stdout validation-artifacts/live_stdout.log \
             --engine-log validation-artifacts/live_test.log \
             --json-out validation-artifacts/validation-metrics.json \
+            --capture-raw validation-artifacts/live_capture.raw \
+            --min-capture-s 7 \
             --min-processed-s 5 \
             --max-latency-ms 250 \
             --min-envelope-score 0.5 \

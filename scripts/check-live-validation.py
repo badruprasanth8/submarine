@@ -24,6 +24,9 @@ def main() -> int:
     parser.add_argument("--stdout", required=True)
     parser.add_argument("--engine-log", required=True)
     parser.add_argument("--json-out", required=True)
+    parser.add_argument("--capture-raw")
+    parser.add_argument("--capture-rate", type=int, default=48_000)
+    parser.add_argument("--min-capture-s", type=float, default=0.0)
     parser.add_argument("--min-processed-s", type=float, default=5.0)
     parser.add_argument("--max-latency-ms", type=float, default=250.0)
     parser.add_argument("--min-envelope-score", type=float, default=0.5)
@@ -45,6 +48,21 @@ def main() -> int:
         "p95_ms",
     ]
     failures = [f"missing metric {name}" for name in required if name not in metrics]
+
+    if args.min_capture_s > 0:
+        if not args.capture_raw:
+            failures.append("capture duration enforcement requires --capture-raw")
+        else:
+            capture_path = Path(args.capture_raw)
+            if not capture_path.exists():
+                failures.append("capture raw file is missing")
+            else:
+                capture_seconds = capture_path.stat().st_size / (2.0 * args.capture_rate)
+                metrics["capture_seconds"] = capture_seconds
+                if capture_seconds < args.min_capture_s:
+                    failures.append(
+                        f"capture_seconds={capture_seconds:g} below {args.min_capture_s:g}"
+                    )
 
     if not failures:
         if metrics["input_dropped"] != 0:

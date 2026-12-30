@@ -123,6 +123,9 @@ jobs:
           # the root so payload/ and packaging/ resolve identically locally
           # and in CI regardless of how NSIS treats script-relative paths.
           Copy-Item packaging/windows-installer.nsi ./windows-installer-root.nsi
+          # NSIS is not part of the runner image — chocolatey is.
+          choco install nsis -y --no-progress | Out-Null
+          $env:Path = "C:\Program Files (x86)\NSIS;$env:Path"
           makensis /DVERSION="$version" ./windows-installer-root.nsi
           if (!(Test-Path "submarine-windows-x64-setup.exe")) { throw "NSIS did not produce the installer" }
 

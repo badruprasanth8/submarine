@@ -171,6 +171,9 @@ jobs:
       - name: Run office-babble measurement gates
         run: ./scripts/test-office-babble.sh validation-artifacts/office-babble
 
+      - name: Run fullband office-babble gates
+        run: ./scripts/test-office-babble-fullband.sh validation-artifacts/office-babble-fullband
+
       - name: Run benchmark matrix
         run: |
           ./scripts/benchmark-matrix.sh \

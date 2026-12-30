@@ -12,6 +12,8 @@ use ksni::blocking::TrayMethods;
 use ksni::menu::{MenuItem, StandardItem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Actions the tray menu sends to the egui loop over a channel — the tray
+/// runs on its own thread and must never touch UI state directly.
 pub enum TrayCommand {
     ToggleWindow,
     ToggleEngine,
@@ -29,6 +31,8 @@ pub struct TrayState {
     pub available: AtomicBool,
 }
 
+/// The system-tray icon instance: owns the ksni blocking service handle so
+/// menu updates and shutdown ordering stay in one place.
 pub struct SubmarineTray {
     commands: Sender<TrayCommand>,
     state: Arc<Mutex<TrayState>>,

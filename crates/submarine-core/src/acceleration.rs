@@ -9,6 +9,10 @@ use crate::hardware::HardwareInfo;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// The user-selectable performance/quality ladder. Each step trades CPU
+/// cost against isolation quality and latency; the runtime plan resolves
+/// Auto from measured hardware, and sustained overload steps down one level
+/// automatically rather than glitching audio.
 pub enum PerformanceProfile {
     /// Hardware-driven recommendation (default behavior).
     Auto,
@@ -74,6 +78,10 @@ pub fn resolve_profile_plan(hardware: &HardwareInfo, profile: PerformanceProfile
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Machine capability classification. Legacy machines get the smallest
+/// model and widest frames; balanced is the measured default;
+/// accelerated-candidate machines could in principle run GPU/NPU execution
+/// providers — currently still CPU, per the acceleration decision doc.
 pub enum RuntimeTier {
     Legacy,
     Balanced,
@@ -91,6 +99,9 @@ impl RuntimeTier {
 }
 
 #[derive(Clone, Debug)]
+/// The resolved runtime configuration: which chunk model, frame size,
+/// and thread count this machine should run, plus the human-readable
+/// reason logged at engine start for diagnostics.
 pub struct RuntimePlan {
     pub tier: RuntimeTier,
     pub chunk_file: &'static str,

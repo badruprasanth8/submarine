@@ -19,12 +19,19 @@ pub mod runtime;
 pub mod voxlock;
 pub mod wav;
 
+/// The model's native sample rate — all neural inference happens at 16 kHz
+/// regardless of the microphone's rate; resampling lives in resample.rs.
 pub const SAMPLE_RATE: usize = 16_000;
+/// STFT window size for the spectral processing stages.
 pub const FFT_SIZE: usize = 512;
+/// Leading zero-padding the streaming model contract requires before the
+/// first inference — part of the VoxLock/REAL-TSE inference contract.
 pub const STARTUP_PADDING: usize = 256;
+/// Default STFT hop — half the FFT window, the standard 50% overlap.
 pub const HOP_DEFAULT: usize = 256;
 // The x7 network is trained with a scale-invariant loss and returns an
 // inverted, approximately 2x-amplitude signal. This scale restores polarity and level.
+/// Polarity/level correction applied to raw model output (see above).
 pub const MODEL_OUTPUT_SCALE: f32 = -0.5;
 
 pub use acceleration::{

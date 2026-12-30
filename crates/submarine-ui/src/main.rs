@@ -61,6 +61,11 @@ struct SubmarineApp {
     /// Smoothed display value for the engine input meter.
     pub(crate) engine_meter_level: f32,
     pub(crate) devices: Vec<(String, String)>,
+    /// Output device names cached alongside the inputs. Enumeration must
+    /// never run inside a render pass: on Windows a WASAPI device scan can
+    /// block for seconds, and doing it per frame freezes the UI solid
+    /// (the "hanging" reported in user testing).
+    pub(crate) output_devices: Vec<String>,
     pub(crate) enrollment_status: String,
     pub(crate) recorder: Option<Capture>,
     /// Input device the active recording was started with. Captured at
@@ -140,6 +145,7 @@ impl SubmarineApp {
             engine_output_meter_level: 0.0,
             engine_meter_level: 0.0,
             devices: enumerate_selectable_inputs(),
+            output_devices: enumerate_output_devices(),
             enrollment_status: if enrollment_path().exists() {
                 "enrolled".to_string()
             } else {

@@ -6,7 +6,7 @@ use crate::apply_autostart;
 use crate::devices_ui::{enumerate_output_devices, enumerate_selectable_inputs};
 use crate::enrollment::{
     enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
-    friendly_input_warning, resample_to_16k, start_capture, write_wav16,
+    friendly_capture_error, friendly_input_warning, resample_to_16k, start_capture, write_wav16,
 };
 use crate::settings::{IsolationMode, Profile};
 use crate::testpanel::start_playback;
@@ -50,6 +50,28 @@ impl eframe::App for crate::SubmarineApp {
             // window height; the whole panel scrolls so nothing becomes
             // unreachable without resizing.
             egui::ScrollArea::vertical().show(ui, |ui| {
+                // Center the content in a bounded column: on a maximized or
+                // wide window the controls otherwise cling to the upper-left
+                // corner with dead space everywhere else (E2E visual defect).
+                let content_width = 520.0_f32;
+                let available = ui.available_width();
+                if available > content_width + 24.0 {
+                    ui.horizontal(|ui| {
+                        ui.add_space((available - content_width) / 2.0);
+                        ui.allocate_ui(egui::vec2(content_width, ui.available_height()), |ui| {
+                            self.render_main_column(ui);
+                        });
+                    });
+                } else {
+                    self.render_main_column(ui);
+                }
+            });
+        });
+    }
+}
+
+impl crate::SubmarineApp {
+    fn render_main_column(&mut self, ui: &mut egui::Ui) {
                 ui.heading(egui::RichText::new("Submarine").size(26.0));
                 ui.label(
                     egui::RichText::new("Real-time voice isolation for calls")
@@ -367,7 +389,7 @@ impl eframe::App for crate::SubmarineApp {
                                         "recording… speak naturally".to_string();
                                 }
                                 Err(error) => {
-                                    self.enrollment_status = format!("record failed: {error}");
+                                    self.enrollment_status = friendly_capture_error(&error.to_string());
                                 }
                             }
                         }
@@ -550,7 +572,5 @@ impl eframe::App for crate::SubmarineApp {
                             ui.monospace(line);
                         }
                     });
-            });
-        });
     }
 }

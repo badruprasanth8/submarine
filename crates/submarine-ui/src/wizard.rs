@@ -1,6 +1,7 @@
 //! First-run onboarding wizard rendering.
 
 use crate::enrollment::{
+    friendly_capture_error,
     enrollment_members, enrollment_quality_failure, enrollment_write_path, loudest_window,
     resample_to_16k, start_capture, write_wav16,
 };
@@ -133,7 +134,7 @@ impl crate::SubmarineApp {
                                 self.enrollment_status = "recording… speak naturally".to_string();
                             }
                             Err(error) => {
-                                self.enrollment_status = format!("record failed: {error}");
+                                self.enrollment_status = friendly_capture_error(&error.to_string());
                             }
                         }
                     }

@@ -2,7 +2,7 @@
 
 use crate::capture::Capture;
 use crate::enrollment::resample_linear;
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::traits::StreamTrait;
 use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TestPhase {
@@ -29,7 +29,7 @@ pub(crate) struct TestCapture {
 /// device. `done` flips when the buffer end is reached so the UI can
 /// return to the ready state without polling stream internals.
 pub(crate) struct Playback {
-    pub(crate) stream: cpal::Stream,
+    pub(crate) _stream: cpal::Stream,
     pub(crate) done: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -70,5 +70,8 @@ pub(crate) fn start_playback(samples: &[f32], source_rate: usize) -> anyhow::Res
         None,
     )?;
     stream.play()?;
-    Ok(Playback { stream, done })
+    Ok(Playback {
+        _stream: stream,
+        done,
+    })
 }

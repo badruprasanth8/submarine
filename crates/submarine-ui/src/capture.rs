@@ -9,7 +9,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 /// Records enrollment audio at 16 kHz mono — the exact format the engine's
 /// enrollment path requires. Runs in the background; `stop` writes the wav.
 pub(crate) struct EnrollmentRecorder {
-    pub(crate) stream: cpal::Stream,
+    pub(crate) _stream: cpal::Stream,
     pub(crate) samples: Arc<Mutex<Vec<f32>>>,
     pub(crate) source_rate: usize,
     /// Peak absolute amplitude of the most recent capture chunk, as f32
@@ -151,7 +151,7 @@ pub(crate) fn start_enrollment_recording(
     };
     stream.play()?;
     Ok(EnrollmentRecorder {
-        stream,
+        _stream: stream,
         samples,
         source_rate,
         level,

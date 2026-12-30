@@ -39,6 +39,7 @@ impl eframe::App for crate::SubmarineApp {
         }
         self.pump_engine_events();
         self.handle_tray_commands(ctx);
+        self.handle_driver_install(ctx);
         self.sync_tray_state();
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
 
@@ -313,7 +314,7 @@ impl crate::SubmarineApp {
                         .clicked()
                     {
                         self.settings.output_device = None;
-                        self.settings.save();
+                        self.engine_setting_changed();
                     }
                     for device in self.output_devices.clone() {
                         if ui
@@ -324,13 +325,66 @@ impl crate::SubmarineApp {
                             .clicked()
                         {
                             self.settings.output_device = Some(device);
-                            self.settings.save();
+                            self.engine_setting_changed();
                         }
                     }
                 });
             ui.label(
                 "Pick your virtual cable's playback device (for example 'CABLE Input' on Windows)",
             );
+
+            // Windows-only driver onboarding: no cable device means the
+            // virtual microphone does not exist yet, so Zoom/Teams cannot
+            // receive isolated audio at all. The one-click install is the
+            // user-approved flow: the app downloads the vendor installer
+            // and Windows shows a single UAC prompt.
+            // Cable appeared but nothing is selected yet — default onto it
+            // automatically. This is what closes the install→works loop the
+            // user asked for: they click install, approve UAC, and the next
+            // engine start routes isolated audio into the cable without them
+            // understanding what a playback endpoint is. An explicit later
+            // choice is never overridden (this only fires when unset).
+            if cfg!(target_os = "windows") && self.settings.output_device.is_none() {
+                if let Some(cable) = self
+                    .output_devices
+                    .iter()
+                    .find(|name| name.contains(crate::driver_install::CABLE_NAME_FRAGMENT))
+                    .cloned()
+                {
+                    self.settings.output_device = Some(cable);
+                    self.engine_setting_changed();
+                }
+            }
+            if cfg!(target_os = "windows")
+                && !crate::driver_install::cable_present(&self.output_devices)
+            {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "No virtual microphone found — Zoom/Teams cannot hear your isolated voice yet.",
+                    )
+                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                );
+                let installing = self.driver_install_rx.is_some();
+                let label = if installing {
+                    "downloading installer…"
+                } else {
+                    "Install virtual microphone (one-time, admin)"
+                };
+                if ui
+                    .add_enabled(!installing, egui::Button::new(label))
+                    .clicked()
+                {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.driver_install_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::driver_install::download_and_launch_installer());
+                    });
+                }
+                if !self.driver_install_msg.is_empty() {
+                    ui.label(egui::RichText::new(&self.driver_install_msg).small());
+                }
+            }
         }
 
         ui.add_space(8.0);

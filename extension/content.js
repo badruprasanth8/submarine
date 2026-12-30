@@ -20,7 +20,7 @@
   inject();
 
   function pushEnrollment() {
-    chrome.storage.local.get(['submarineEnrollment', 'submarineEnabled'], (data) => {
+    chrome.storage.local.get(['submarineEnrollment', 'submarineEnabled', 'submarineDisabledHosts'], (data) => {
       if (data.submarineEnrollment) {
         // stored as a plain array of floats — structured-clone friendly
         window.postMessage({
@@ -28,8 +28,14 @@
           detail: { samples: data.submarineEnrollment },
         }, '*');
       }
+      // per-site off-switch: the hook stays injected (zero timing risk) but
+      // passes audio through unprocessed — no inference cost, no behavior
+      // change beyond identity. Runs per-frame, so an embedded meeting iframe
+      // obeys ITS host's setting rather than the outer page's.
+      const hostDisabled = (data.submarineDisabledHosts || []).includes(location.hostname);
+      const enabled = data.submarineEnabled !== false && !hostDisabled;
       window.postMessage({
-        submarineControl: data.submarineEnabled === false ? 'disable' : 'enable',
+        submarineControl: enabled ? 'enable' : 'disable',
         detail: {},
       }, '*');
     });
@@ -38,7 +44,7 @@
   // initial push once the hook has had a tick to install, plus live updates
   setTimeout(pushEnrollment, 100);
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes.submarineEnrollment || changes.submarineEnabled)) pushEnrollment();
+    if (area === 'local' && (changes.submarineEnrollment || changes.submarineEnabled || changes.submarineDisabledHosts)) pushEnrollment();
   });
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

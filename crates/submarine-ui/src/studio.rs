@@ -93,9 +93,8 @@ fn process_file(
     // contention never happens in practice. A permanent failure (missing
     // weights) is cached too — the honest remedy there is an app restart
     // after the models appear, and the status message says so.
-    static SHARED_MODEL: std::sync::OnceLock<
-        Result<std::sync::Mutex<VoxLock>, String>,
-    > = std::sync::OnceLock::new();
+    static SHARED_MODEL: std::sync::OnceLock<Result<std::sync::Mutex<VoxLock>, String>> =
+        std::sync::OnceLock::new();
     let model_slot = SHARED_MODEL.get_or_init(|| {
         let dylib = std::path::PathBuf::from(submarine_core::runtime::resolve_ort_dylib());
         let model_dir = std::path::PathBuf::from(submarine_core::runtime::resolve_model_dir());
@@ -113,7 +112,9 @@ fn process_file(
         .map_err(|_| anyhow!("voice model is busy with another job"))?;
 
     if enrollment_paths.is_empty() {
-        return Err(anyhow!("enroll your voice first — studio uses your voiceprint"));
+        return Err(anyhow!(
+            "enroll your voice first — studio uses your voiceprint"
+        ));
     }
     // Same union semantic as the live engine's group mode: one isolation
     // stream per enrolled member, outputs summed — measured correct in
@@ -122,9 +123,7 @@ fn process_file(
     for path in enrollment_paths {
         let audio = read_wav(path).with_context(|| format!("read {}", path.display()))?;
         let sample = fit_enrollment_phrases(&audio)?;
-        streams.push(
-            IsolationStream::new(&mut model, &sample).map_err(|e| anyhow!("{e}"))?,
-        );
+        streams.push(IsolationStream::new(&mut model, &sample).map_err(|e| anyhow!("{e}"))?);
     }
 
     let packet = SAMPLE_RATE * 64 / 1000;
@@ -204,7 +203,6 @@ pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     /// End-to-end chain verification against the real model — gated on
@@ -222,7 +220,10 @@ mod tests {
             return;
         }
         let enrollment = std::path::Path::new("../../validation-audio/target_only.wav");
-        let progress = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        let progress = (
+            std::sync::atomic::AtomicUsize::new(0),
+            std::sync::atomic::AtomicUsize::new(0),
+        );
         let out = super::process_file(input, &[enrollment.to_path_buf()], &progress)
             .expect("process_file must succeed with real model + fixture");
         assert!(out.exists());
@@ -246,15 +247,21 @@ mod acoustic_probe {
             return;
         }
         for fixture in ["input_mixture", "interferer_only"] {
-            let input = std::path::Path::new("../../validation-audio")
-                .join(format!("{fixture}.wav"));
-            let progress = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+            let input =
+                std::path::Path::new("../../validation-audio").join(format!("{fixture}.wav"));
+            let progress = (
+                std::sync::atomic::AtomicUsize::new(0),
+                std::sync::atomic::AtomicUsize::new(0),
+            );
             let out = super::process_file(&input, &[enrollment.to_path_buf()], &progress).unwrap();
             let cleaned = submarine_core::wav::read_wav(&out).unwrap();
             let rms = (cleaned.iter().map(|v| v * v).sum::<f32>() / cleaned.len() as f32).sqrt();
             let raw = submarine_core::wav::read_wav(&input).unwrap();
             let raw_rms = (raw.iter().map(|v| v * v).sum::<f32>() / raw.len() as f32).sqrt();
-            eprintln!("{fixture}: raw_rms={raw_rms:.4} cleaned_rms={rms:.4} ratio={:.2}dB", 20.0 * (rms / raw_rms).log10());
+            eprintln!(
+                "{fixture}: raw_rms={raw_rms:.4} cleaned_rms={rms:.4} ratio={:.2}dB",
+                20.0 * (rms / raw_rms).log10()
+            );
             std::fs::remove_file(&out).ok();
         }
     }

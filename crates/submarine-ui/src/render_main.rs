@@ -109,6 +109,25 @@ impl crate::SubmarineApp {
             if self.settings.mode != previous_mode {
                 self.engine_setting_changed();
             }
+            // The mode names alone do not say what they do — a first-time
+            // user reasonably picked "group, no voice filter" and got no
+            // voiceprint isolation at all. One consequence line per mode.
+            let mode_help = match self.settings.mode {
+                IsolationMode::Individual => {
+                    "only your enrolled voice passes — voices around you are suppressed"
+                }
+                IsolationMode::Group => {
+                    "every enrolled voice passes — for shared rooms; unenrolled voices suppressed"
+                }
+                IsolationMode::GroupNoFilter => {
+                    "no voiceprint filtering at all — noise suppression only, every voice passes"
+                }
+            };
+            ui.label(
+                egui::RichText::new(mode_help)
+                    .small()
+                    .color(egui::Color32::from_gray(160)),
+            );
 
             ui.add_space(4.0);
             ui.label(egui::RichText::new("Input device").strong().size(16.0));

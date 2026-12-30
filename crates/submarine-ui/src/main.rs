@@ -19,6 +19,7 @@ mod driver_install;
 mod engine;
 mod engine_control;
 mod enrollment;
+mod render_enrollment;
 mod render_main;
 mod render_sections;
 mod settings;

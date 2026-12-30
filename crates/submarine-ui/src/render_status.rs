@@ -66,6 +66,26 @@ impl crate::SubmarineApp {
             ui.label(egui::RichText::new(state).strong());
         });
 
+        // Trayless platforms (Windows and macOS today — ksni is Linux-only):
+        // the close button quits outright there, so warn while audio is
+        // flowing — closing mid-meeting kills the isolated audio with the
+        // window. Real tray support on those platforms is the proper fix.
+        let tray_present = self
+            .tray_state
+            .as_ref()
+            .and_then(|state| state.lock().ok())
+            .map(|state| state.available.load(std::sync::atomic::Ordering::Acquire))
+            .unwrap_or(false);
+        if self.device_state.as_str() == "active" && !tray_present {
+            ui.label(
+                egui::RichText::new(
+                    "keep this window open during meetings — closing it stops the engine",
+                )
+                .small()
+                .color(egui::Color32::from_rgb(230, 180, 60)),
+            );
+        }
+
         // Live input level while the engine runs: the mid-call proof
         // that the microphone is actually reaching the pipeline —
         // a frozen bar at zero means a dead or wrong input long

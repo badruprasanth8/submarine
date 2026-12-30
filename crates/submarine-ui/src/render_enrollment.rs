@@ -97,6 +97,14 @@ impl crate::SubmarineApp {
                     }
                 }
             }
+            // The escape hatch the noise warning demands: seeing "noisy"
+            // mid-recording must not funnel the user into overwriting a
+            // good voiceprint with a bad take — discarding costs nothing.
+            if recording && ui.button("discard").clicked() {
+                self.recorder = None;
+                self.recording_device = None;
+                self.enrollment_status = "recording discarded".to_string();
+            }
             ui.label(&self.enrollment_status);
         });
         self.render_meter(ui);

@@ -27,6 +27,26 @@ pub(crate) struct EnrollmentRecorder {
 /// plain-language meaning and the action that fixes it. Unknown tokens render
 /// nothing rather than a wrong guess — the raw token remains visible in the
 /// engine log for diagnosis.
+/// Raw cpal/ALSA capture errors are misleading for the commonest real-world
+/// case: there simply is no working microphone. "The requested device is no
+/// longer available … unplugged" suggests hardware was removed mid-session,
+/// which confuses users who never had a usable device at all (E2E evidence).
+pub(crate) fn friendly_capture_error(error: &str) -> String {
+    let lower = error.to_lowercase();
+    if lower.contains("no longer available")
+        || lower.contains("unplugged")
+        || lower.contains("device not found")
+        || lower.contains("no device")
+    {
+        return "no working microphone was found — connect one or choose another input device"
+            .to_string();
+    }
+    if lower.contains("permission") || lower.contains("access") {
+        return "the microphone is blocked — check microphone permissions for this app".to_string();
+    }
+    format!("microphone error: {error}")
+}
+
 pub(crate) fn friendly_input_warning(token: &str) -> Option<&'static str> {
     match token.trim() {
         "bluetooth_bandwidth_risk" => Some(

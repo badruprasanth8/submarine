@@ -56,13 +56,26 @@ impl crate::SubmarineApp {
     }
 
     pub(crate) fn schedule_restart(&mut self, reason: String) {
+        // The supervisor's single invariant: once the user stopped the
+        // engine, nothing schedules further restarts — regardless of which
+        // path asks. E2E evidence showed attempts continuing after Stop in
+        // some orderings; this makes the stop unconditional by construction.
+        if self.user_stopped {
+            return;
+        }
         // Exponential backoff capped at 30 s and 6 attempts; afterwards the
         // user must restart manually so a permanently missing device does not
         // loop forever.
         if self.restart_attempts >= 6 {
+            // The engine never proved it could run. The overwhelmingly common
+            // cause — verified in E2E — is that no usable microphone exists or
+            // the selected one cannot be opened; say that instead of exposing
+            // the raw backend noise the child printed while dying.
             self.device_state = "failed — restart manually".to_string();
-            self.engine_log
-                .push("giving up after 6 restart attempts".to_string());
+            self.engine_log.push(
+                "giving up after 6 restart attempts — the engine never started;                  most often this means no working microphone was found.                  Check the input device selection or connect a microphone."
+                    .to_string(),
+            );
             self.user_stopped = true;
             return;
         }
@@ -245,9 +258,24 @@ impl crate::SubmarineApp {
                     {
                         self.engine_output_dbfs = number.parse::<f32>().ok();
                     }
-                    self.engine_log.push(line);
-                    if self.engine_log.len() > 200 {
-                        self.engine_log.remove(0);
+                    // Raw audio-backend noise is meaningless to users and
+                    // drowns the lines that matter: the child inherits the
+                    // host's JACK/ALSA probing chatter when a capture device
+                    // cannot be opened. Drop the known noise patterns at
+                    // ingestion; genuine engine errors never match them.
+                    const BACKEND_NOISE: &[&str] = &[
+                        "Cannot connect to server socket",
+                        "jack server is not running",
+                        "ALSA lib pcm_oss",
+                        "/dev/dsp",
+                        "connect(2) call to",
+                        "JackShmReadWritePtr",
+                    ];
+                    if !BACKEND_NOISE.iter().any(|noise| line.contains(noise)) {
+                        self.engine_log.push(line);
+                        if self.engine_log.len() > 200 {
+                            self.engine_log.remove(0);
+                        }
                     }
                 }
             }

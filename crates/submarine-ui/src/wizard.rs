@@ -1,14 +1,24 @@
 //! First-run onboarding wizard rendering.
 
 use crate::enrollment::{
-    enrollment_members, enrollment_quality_failure, enrollment_write_path, loudest_window,
-    resample_to_16k, start_capture, write_wav16,
+    enrollment_members, enrollment_quality_failure, enrollment_write_path, friendly_capture_error,
+    loudest_window, resample_to_16k, start_capture, write_wav16,
 };
 use crate::settings::IsolationMode;
 use crate::testpanel::TestPhase;
 use eframe::egui;
 
 impl crate::SubmarineApp {
+    /// Primary wizard actions render filled and larger than utility buttons
+    /// so the next step is always the most visible thing on screen.
+    fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+        ui.add(
+            egui::Button::new(egui::RichText::new(label).size(15.0))
+                .fill(egui::Color32::from_rgb(50, 90, 170))
+                .min_size(egui::vec2(140.0, 32.0)),
+        )
+    }
+
     /// First-run onboarding: welcome → input device → voice enrollment → done.
     /// Deliberately linear and minimal, like the face-enrollment flow on
     /// phones: one decision per screen.
@@ -26,6 +36,17 @@ impl crate::SubmarineApp {
             3 => "Hear the difference",
             _ => "You're all set",
         });
+        ui.add_space(4.0);
+        // Progress dots: onboarding anxiety drops when the end is visible.
+        let dots: String = (0..5)
+            .map(|i| if i == step { "●" } else { "○" })
+            .collect::<Vec<_>>()
+            .join(" ");
+        ui.label(
+            egui::RichText::new(dots)
+                .color(egui::Color32::from_rgb(120, 160, 220))
+                .size(13.0),
+        );
         ui.add_space(12.0);
         match step {
             0 => {
@@ -37,7 +58,7 @@ impl crate::SubmarineApp {
                 ui.add_space(8.0);
                 ui.label("Setup takes about a minute.");
                 ui.add_space(16.0);
-                if ui.button("Get started").clicked() {
+                if Self::primary_button(ui, "Get started").clicked() {
                     self.wizard_step = Some(1);
                 }
                 if ui.button("Skip setup").clicked() {
@@ -47,6 +68,17 @@ impl crate::SubmarineApp {
             1 => {
                 ui.label("Pick the microphone you use for calls:");
                 ui.add_space(6.0);
+                if self.devices.is_empty() {
+                    // The VM-with-no-mic case confused users in E2E: an empty
+                    // list with no explanation. Say what is wrong and what to do.
+                    ui.label(
+                        egui::RichText::new(
+                            "No microphones found. Connect a microphone or headset,                              then restart the app — or continue with the system default                              and enroll later.",
+                        )
+                        .color(egui::Color32::from_rgb(230, 180, 60)),
+                    );
+                    ui.add_space(6.0);
+                }
                 let mut selection = self.settings.input_device.clone();
                 for (label, value) in self.devices.clone() {
                     let selected = selection.as_deref() == Some(value.as_str());
@@ -65,7 +97,7 @@ impl crate::SubmarineApp {
                     self.settings.save();
                 }
                 ui.add_space(16.0);
-                if ui.button("Continue").clicked() {
+                if Self::primary_button(ui, "Continue").clicked() {
                     self.wizard_step = Some(2);
                 }
             }
@@ -133,7 +165,7 @@ impl crate::SubmarineApp {
                                 self.enrollment_status = "recording… speak naturally".to_string();
                             }
                             Err(error) => {
-                                self.enrollment_status = format!("record failed: {error}");
+                                self.enrollment_status = friendly_capture_error(&error.to_string());
                             }
                         }
                     }
@@ -156,7 +188,7 @@ impl crate::SubmarineApp {
                 ui.add_space(8.0);
                 self.render_test_panel(ui);
                 ui.add_space(12.0);
-                if ui.button("Continue").clicked() {
+                if Self::primary_button(ui, "Continue").clicked() {
                     self.playback = None;
                     self.test_capture = None;
                     self.test_phase = TestPhase::Idle;
@@ -169,11 +201,11 @@ impl crate::SubmarineApp {
                      'Submarine Microphone' as your mic in Zoom or Teams.",
                 );
                 ui.add_space(16.0);
-                if ui.button("Finish and start engine").clicked() {
+                if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;
                     self.start_engine();
                 }
-                if ui.button("Finish").clicked() {
+                if Self::primary_button(ui, "Finish").clicked() {
                     self.wizard_step = None;
                 }
             }

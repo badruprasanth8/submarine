@@ -2,6 +2,7 @@
 //! tray commands, and event pumping.
 
 use crate::engine::{Engine, EngineEvent};
+use crate::enrollment::enrollment_path_for;
 use crate::enrollment::model_files_missing;
 use crate::settings::{IsolationMode, Profile};
 use crate::tray::TrayCommand;
@@ -41,6 +42,11 @@ impl crate::SubmarineApp {
             Ok(engine) => {
                 self.engine = Some(engine);
                 self.engine_mode = Some(mode);
+                self.engine_enrollment_file = if mode == IsolationMode::Individual {
+                    Some(enrollment_path_for(start_settings.input_device.as_deref()))
+                } else {
+                    None
+                };
                 self.device_state = "starting".to_string();
             }
             Err(error) => {
@@ -190,6 +196,7 @@ impl crate::SubmarineApp {
             .unwrap_or(false);
         if exited {
             self.engine = None;
+            self.engine_enrollment_file = None;
             if !self.user_stopped {
                 self.device_state = "reconnecting".to_string();
                 self.schedule_restart("engine exited unexpectedly".to_string());

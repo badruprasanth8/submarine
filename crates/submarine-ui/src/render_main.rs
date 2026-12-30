@@ -425,18 +425,12 @@ impl eframe::App for crate::SubmarineApp {
                                     IsolationMode::GroupNoFilter => false,
                                     IsolationMode::Group => true,
                                     IsolationMode::Individual => {
-                                        // Either file can be the voiceprint the
-                                        // running engine loaded: enrollment_path_for
-                                        // prefers the device slot, but the engine may
-                                        // have started before that slot existed and
-                                        // be filtering with the shared recording.
-                                        // Deleting either one must restart, or the
-                                        // deletion looks ineffective.
-                                        path == enrollment_path()
-                                            || path
-                                                == enrollment_path_for(
-                                                    self.settings.input_device.as_deref(),
-                                                )
+                                        // Compare against the voiceprint the engine
+                                        // actually loaded at start — not what it
+                                        // would load now — so deleting an unused
+                                        // fallback never cuts call audio, and
+                                        // deleting the active one always restarts.
+                                        Some(path.clone()) == self.engine_enrollment_file
                                     }
                                 };
                                 if in_use && self.engine.is_some() {

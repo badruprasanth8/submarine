@@ -44,6 +44,12 @@ struct SubmarineApp {
     /// Mode the running engine was started with — the settings dropdown can
     /// change afterwards, and deletion decisions must follow the engine.
     pub(crate) engine_mode: Option<IsolationMode>,
+    /// The enrollment file the running engine actually loaded at start.
+    /// Tracked because the effective enrollment path can change after
+    /// start (a device slot appearing or disappearing) — deletion-restart
+    /// decisions must compare against what the engine uses, not what it
+    /// would use if started now.
+    pub(crate) engine_enrollment_file: Option<PathBuf>,
     pub(crate) engine_log: Vec<String>,
     pub(crate) device_state: String,
     pub(crate) input_warnings: String,
@@ -125,6 +131,7 @@ impl SubmarineApp {
             settings: Settings::load(),
             engine: None,
             engine_mode: None,
+            engine_enrollment_file: None,
             engine_log: Vec::new(),
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),

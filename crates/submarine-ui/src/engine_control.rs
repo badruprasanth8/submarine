@@ -73,7 +73,7 @@ impl crate::SubmarineApp {
             // the raw backend noise the child printed while dying.
             self.device_state = "failed — restart manually".to_string();
             self.engine_log.push(
-                "giving up after 6 restart attempts — the engine never started;                  most often this means no working microphone was found.                  Check the input device selection or connect a microphone."
+                "giving up after 6 restart attempts — the engine never started; most often this means no working microphone was found. Check the input device selection or connect a microphone."
                     .to_string(),
             );
             self.user_stopped = true;

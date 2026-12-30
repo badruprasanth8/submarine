@@ -115,3 +115,13 @@ remote participant in a real meeting.
 `<all_urls>` in web_accessible_resources matches is unreliable in current
 Chrome — resources failed to load cross-origin until the pattern became
 `*://*/*`. Cost a debugging cycle; documented so it only costs once.
+
+## Google Meet compatibility probe (December 2026)
+
+Probed meet.google.com (redirects to workspace.google.com landing — a full
+meeting needs a signed-in account, untested): the hook installs
+(`hooked: true`), extension resources fetch cross-origin (200), and blob
+workers construct. All three mechanisms the pipeline depends on pass on
+Google's properties. CSP inside an active Google Meet session may be
+stricter than the landing page; validate with a real account before
+claiming support.

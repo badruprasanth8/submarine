@@ -172,6 +172,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (!msg || !msg.submarineStatus) return;
   const s = msg.submarineStatus;
   if (s.error) statusBox.textContent = s.error;
+  else if (s.underruns) statusBox.textContent = `machine falling behind realtime (${s.underruns} underruns) — audio passes through unprocessed for the gaps; closing other tabs may help`;
   else if (s.stats) statusBox.textContent = `inference p50 ${s.stats.p50.toFixed(1)} ms — ${s.stats.runs} runs`;
   else if (s.workerReady) statusBox.textContent = 'isolation active in this tab';
 });

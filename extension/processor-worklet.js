@@ -45,11 +45,29 @@ class SubmarineProcessor extends AudioWorkletProcessor {
       output.set(this.outputQueue.subarray(0, output.length));
       this.outputQueue = this.outputQueue.subarray(output.length).slice();
     } else {
-      // underrun: emit what we have and pad — better silence than a dropout
-      // of the caller's voice, and the next quantum resynchronizes.
+      // Underrun: inference fell behind realtime. Silence here means the
+      // user's voice drops out of the meeting — the worst possible failure
+      // on exactly the weak hardware that can least afford it. Fail open
+      // instead: splice the raw input for the missing tail. The splice is
+      // time-discontinuous against the delayed isolated audio (a glitch,
+      // not a gap) but the caller stays audible, and the next quantum
+      // resynchronizes. Counted and reported upward so sustained underrun —
+      // the machine genuinely cannot keep up — is visible rather than silent.
+      const available = Math.min(output.length, this.outputQueue.length);
       output.fill(0);
-      output.set(this.outputQueue.subarray(0, Math.min(output.length, this.outputQueue.length)));
+      output.set(this.outputQueue.subarray(0, available));
+      if (input && input.length) {
+        const missing = output.length - available;
+        const room = Math.min(missing, input.length - 0);
+        // input quantum is the same length as output quantum in practice;
+        // guard the copy bounds anyway.
+        for (let i = 0; i < room; i++) output[available + i] = input[i];
+      }
       this.outputQueue = new Float32Array(0);
+      this.underruns = (this.underruns || 0) + 1;
+      if (this.underruns % 25 === 1) {
+        this.port.postMessage({ underruns: this.underruns });
+      }
     }
     return true;
   }

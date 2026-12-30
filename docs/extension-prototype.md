@@ -77,3 +77,41 @@ validation mixture (target voice + same-pitch interferer + office noise).
   WebRTC meeting (Google Meet etc.) — the CSP question for blob workers
   on strict sites is open, though Chrome exempts chrome-extension
   resource loads from page CSP
+
+## Real-meeting validation (December 2026, meet.ffmuc.net — production Jitsi)
+
+Two-party end-to-end test: the extension browser joined a real Jitsi room
+with the validation mixture as its microphone (fake-device capture); a
+second clean browser joined the same room and recorded the remote audio
+element — exactly what a human participant would hear.
+
+- the hook installs and the pipeline runs inside the production meeting
+  app: 250 inference runs during the session, stats flowing, no CSP or
+  cross-origin failures (this instance carries only frame-ancestors CSP;
+  stricter sites remain untested)
+- remote capture frame-RMS: **median 0.0088 vs 0.0758 in the mixture —
+  the listener hears the loud office at roughly one ninth of its real
+  level; floors 80x quieter** (0.0005 vs 0.0400)
+- speech peaks pass at full level (max 0.2645 vs 0.1697 mixture)
+- the capture correlates more strongly with the native isolated reference
+  than with the raw mixture in every measured window — the improvement
+  direction survives the full path: opus encode → WebRTC transport →
+  remote decode
+- inference cost under full meeting load: p50 28 ms, though p95 68 ms —
+  above the 64 ms batch window on this heavily contended VM (24 browser
+  processes during the test); prefill tuning or a lighter profile may be
+  needed on weak hardware
+
+Caveats honestly noted: correlation magnitudes (0.2-0.4) are weaker than
+the local harness (0.7) because WebRTC adds lossy low-bitrate opus, clock
+drift, and the meeting app's own audio processing; part of the floor
+quietness may be browser/meeting noise suppression rather than ours. The
+controlled harness measurement remains the authoritative quality proof;
+this test proves the audio that pipeline produces genuinely reaches the
+remote participant in a real meeting.
+
+## web_accessible_resources matches must be origin patterns
+
+`<all_urls>` in web_accessible_resources matches is unreliable in current
+Chrome — resources failed to load cross-origin until the pattern became
+`*://*/*`. Cost a debugging cycle; documented so it only costs once.

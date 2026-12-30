@@ -42,7 +42,7 @@
         "ort-wasm-simd-threaded.mjs"
       ],
       "matches": [
-        "<all_urls>"
+        "*://*/*"
       ]
     }
   ]

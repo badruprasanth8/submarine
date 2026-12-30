@@ -177,8 +177,21 @@ impl crate::SubmarineApp {
             apply_autostart(self.settings.start_with_computer);
             self.settings.save();
         }
+        let tray_present = self
+            .tray_state
+            .as_ref()
+            .and_then(|state| state.lock().ok())
+            .map(|state| state.available.load(std::sync::atomic::Ordering::Acquire))
+            .unwrap_or(false);
+        let tray_label = if tray_present {
+            "Minimize to tray".to_string()
+        } else {
+            // ksni is Linux-only: Windows and macOS have no tray today, so
+            // the checkbox would be a dead promise — say so honestly.
+            "Minimize to tray (Linux only for now)".to_string()
+        };
         if ui
-            .checkbox(&mut self.settings.minimize_to_tray, "Minimize to tray")
+            .checkbox(&mut self.settings.minimize_to_tray, tray_label)
             .changed()
         {
             self.settings.save();

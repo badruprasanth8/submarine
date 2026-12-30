@@ -26,10 +26,11 @@ impl eframe::App for crate::SubmarineApp {
         // isolated audio, but a stopped engine gives no reason to keep the
         // window alive — there close stays a normal quit.
         let engine_flowing = self.engine.is_some();
-        if !self.quitting
-            && (tray_present || engine_flowing)
-            && ctx.input(|i| i.viewport().close_requested())
-        {
+        // The minimize-to-tray setting is the user's opt-out: unchecked,
+        // close means close on every platform. It previously existed as a
+        // dead checkbox nothing consulted.
+        let hide_on_close = self.settings.minimize_to_tray && (tray_present || engine_flowing);
+        if !self.quitting && hide_on_close && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.window_visible = false;
             // Minimized works on both X11 and native Wayland; Visible(false)

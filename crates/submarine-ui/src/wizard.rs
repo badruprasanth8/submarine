@@ -153,6 +153,9 @@ impl crate::SubmarineApp {
                                 reason
                             } else {
                                 let samples = resample_to_16k(&recorded, source_rate);
+                                let samples =
+                                    crate::enrollment::select_voice_active_frames(&samples);
+                                let voice_seconds = samples.len() as f32 / 16_000.0;
                                 match write_wav16(
                                     &enrollment_write_path(self.settings.input_device.as_deref()),
                                     &samples,
@@ -173,7 +176,9 @@ impl crate::SubmarineApp {
                                                 source_rate,
                                             ) < 15.0;
                                         self.wizard_step = Some(3);
-                                        format!("enrolled ({seconds:.1}s)")
+                                        format!(
+                                            "enrolled {voice_seconds:.1}s of voice (from {seconds:.1}s)"
+                                        )
                                     }
                                     Err(error) => format!("save failed: {error}"),
                                 }

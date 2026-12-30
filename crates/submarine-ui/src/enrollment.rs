@@ -48,6 +48,55 @@ pub(crate) fn friendly_input_warning(token: &str) -> Option<&'static str> {
 /// Crude but adequate resampling for enrollment speech: linear interpolation.
 /// Aliasing risk is acceptable here because microphone speech is already
 /// band-limited in practice, and enrollment tolerates minor spectral error.
+/// Voice-active frame selection for enrollment saves. Measured motivation
+/// (docs/office-babble.md, fullband probes): a speech-babble bed 10 dB
+/// below the voice in the enrollment recording costs 11 dB of interferer
+/// suppression — the embedding learns the bed as part of the target — but
+/// selecting only voice-dominant frames recovers most of it (-6.1 dB back
+/// to -11.9 dB in the measured experiment) because speech bursts are
+/// locally voice-dominant even when the bed is constant. For clean
+/// recordings nearly every speech frame passes anyway, so the selection
+/// is a no-op where it is not needed and half a repair where it is.
+///
+/// Adaptive threshold: three times the noise-floor window RMS (~10 dB
+/// above the bed). A constant bed defines the floor directly, speech
+/// bursts rise far above it, and in a quiet room the near-zero floor
+/// passes almost everything — a no-op exactly where no repair is needed.
+/// Falls back to the full recording when too little voice-active audio
+/// exists: a noisy full take still embeds better than a fragment.
+pub(crate) fn select_voice_active_frames(samples: &[f32]) -> Vec<f32> {
+    let window = 800; // 50 ms at 16 kHz — after resampling, always 16 kHz here
+    if samples.len() < window * 20 {
+        return samples.to_vec();
+    }
+    let frames: Vec<&[f32]> = samples
+        .chunks(window)
+        .filter(|c| c.len() == window)
+        .collect();
+    let energies: Vec<f32> = frames
+        .iter()
+        .map(|f| (f.iter().map(|s| s * s).sum::<f32>() / window as f32).sqrt())
+        .collect();
+    let mut sorted = energies.clone();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let floor = sorted[sorted.len() / 10];
+    let threshold = floor * 3.0;
+    let mut out = Vec::new();
+    for (frame, energy) in frames.iter().zip(energies.iter()) {
+        if *energy > threshold {
+            out.extend_from_slice(frame);
+        }
+    }
+    // Need at least 3 seconds of voice-active audio — the embedding
+    // conditioning phrase length — otherwise the selection was too
+    // aggressive or the take too sparse, and the full recording embeds
+    // better than a fragment.
+    if out.len() < 3 * 16_000 {
+        return samples.to_vec();
+    }
+    out
+}
+
 pub(crate) fn resample_to_16k(samples: &[f32], source_rate: usize) -> Vec<f32> {
     if source_rate == 16_000 {
         return samples.to_vec();
@@ -459,9 +508,11 @@ mod tests {
     use super::enrollment_voice_to_room_db;
 
     fn speech_bursts_over_bed(bed_amp: f32, voice_amp: f32) -> Vec<f32> {
-        // Five seconds: continuous noise bed plus loud speech bursts half
-        // the time — the shape of talking in a room.
-        let mut samples = vec![0.0f32; 16_000 * 5];
+        // Eight seconds: continuous noise bed plus loud speech bursts half
+        // the time — the shape of talking in a room. Needs 3+ seconds of
+        // voice content or the sparse-selection fallback legitimately keeps
+        // everything, which is what this helper exists to test against.
+        let mut samples = vec![0.0f32; 16_000 * 8];
         for (i, sample) in samples.iter_mut().enumerate() {
             let bed = bed_amp * if i % 2 == 0 { 0.7 } else { -0.7 };
             let voice = if (i / 4000) % 2 == 0 {
@@ -500,5 +551,59 @@ mod tests {
         let samples = speech_bursts_over_bed(0.0005, 0.2);
         let ratio = enrollment_voice_to_room_db(&samples, 16_000);
         assert!(ratio > 30.0, "quiet-room ratio {ratio:.1} dB");
+    }
+
+    use super::select_voice_active_frames;
+
+    #[test]
+    fn selection_drops_constant_bed_pauses() {
+        // Speech bursts over a constant bed: the pause windows carry only
+        // the bed, and selection should remove most of them.
+        let samples = speech_bursts_over_bed(0.02, 0.2);
+        let selected = select_voice_active_frames(&samples);
+        assert!(
+            selected.len() < samples.len(),
+            "selection should drop pause frames: {} vs {}",
+            selected.len(),
+            samples.len()
+        );
+        // But keeps multiple seconds of the voice-active content.
+        assert!(
+            selected.len() >= 3 * 16_000,
+            "kept {} samples — voice content must survive",
+            selected.len()
+        );
+    }
+
+    #[test]
+    fn selection_passes_continuous_speech_unchanged_enough() {
+        // Continuous loud speech with no pauses: every window is
+        // voice-active in spirit, and even where percentile thresholding
+        // drops the quietest speech windows, several seconds remain.
+        let samples: Vec<f32> = (0..16_000 * 8)
+            .map(|i| 0.2 * ((i as f32 * 0.1).sin()) * if (i / 800) % 3 == 0 { 0.6 } else { 1.0 })
+            .collect();
+        let selected = select_voice_active_frames(&samples);
+        assert!(
+            selected.len() >= 3 * 16_000,
+            "continuous speech kept only {} samples",
+            selected.len()
+        );
+    }
+
+    #[test]
+    fn selection_falls_back_when_too_sparse() {
+        // Almost entirely silence with a single short burst: the selection
+        // would produce a fragment, so the full recording must come back.
+        let mut samples = vec![0.001f32; 16_000 * 5];
+        for i in 0..800 {
+            samples[16_000 + i] = 0.2 * if i % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        let selected = select_voice_active_frames(&samples);
+        assert_eq!(
+            selected.len(),
+            samples.len(),
+            "sparse take must fall back to the full recording"
+        );
     }
 }

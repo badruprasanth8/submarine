@@ -15,17 +15,21 @@ Feature surface beyond the live microphone:
 - **Hear yourself (headphones)** — live monitor of exactly what the meeting hears, not a recording. The fastest way to trust what the isolation does.
 - **Trust surface** — `docs/trust.md`: measured memory footprint (~105 MB), complete network-behavior audit, honest uninstall semantics, and the anti-roadmap (no accounts, no telemetry, no feature-creep).
 
-What it measurably does today (method and raw data in `docs/office-babble.md`):
+![Submarine main window — the grey bar is the loud office pouring in, the green bar is what the meeting gets](docs/assets/ui-main.png)
+
+What it measurably does today — established by listening to the actual output audio on native fullband speech, not metrics alone (method, raw data, and the corrective history in `docs/office-babble.md`):
 
 | scenario | measured result |
 |---|---|
-| talker at a different vocal pitch nearby | suppressed 20–40 dB — mostly gone |
-| stationary noise — HVAC, fans, traffic | −20 to −27 dB |
+| nearby talker, your voice clearly louder at the mic (any headset used properly) | **8–9/10 listening usability** — interferer faint or inaudible, voice natural |
+| mixed office babble, several talkers | **8–9/10** — clean isolation, quiet between words |
+| stationary noise — HVAC, fans, traffic | −20 to −27 dB, plus the spectral postfilter on the residual |
 | your enrolled voice | fully retained |
-| **talker at a similar pitch overlapping you** | **passes through — honest architectural limitation** |
-| 4-talker babble as loud as your voice | only −3.4 dB — mostly the same limitation |
+| **voices as loud as you are, especially several at a similar pitch** | **fails — and fails worse than passthrough, with robotic artifacts** |
 
-The same-pitch wall is not a missing feature but a measured property of the current model weights; five attempted improvements are documented with their negative results in `docs/office-babble.md`. If your office pain is a loud TV, keyboard clatter, fans, or voices clearly deeper/higher than yours, the product helps today. If it is one colleague with a similar voice talking at the same time, be skeptical of any tool claiming otherwise.
+The single dominant variable is **how much louder your voice is than the room at the microphone** — measured: the same same-gender interferer goes from unusable (2/10) at equal level to clean (9/10) at −10 dB, exactly the margin a close headset mic gives you. Microphone proximity is the whole game, and the app measures the ratio live: during enrollment *and* mid-call it tells you when the room is competing with your voice and that the mic needs to be closer.
+
+When extraction does hit the wall, the isolation-strength dial is the measured mitigation — half strength trades isolation for naturalness instead of artifacts. The wall itself is model-level; the documented attack is spatial (beamforming research in `docs/beamforming.md`), and five negative improvement results are in `docs/office-babble.md`. Be skeptical of any tool claiming otherwise — but also note the wall condition is rare for a properly worn headset: it requires colleagues as loud as your own voice at your mic.
 
 Measured in the validation spike:
 

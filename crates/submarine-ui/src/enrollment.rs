@@ -74,16 +74,26 @@ pub(crate) fn enrollment_path() -> PathBuf {
 /// spaces and punctuation (PulseAudio source names especially); the key
 /// keeps only alphanumerics so enrollment filenames stay portable.
 fn device_key(device: &str) -> String {
+    use std::hash::{Hash, Hasher};
     let key: String = device
         .chars()
         .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
-        .take(48)
+        .take(40)
         .collect();
-    if key.is_empty() {
+    // Distinct microphones can collapse to the same filtered prefix —
+    // "Mic (USB)" versus "Mic USB", or long names diverging only past the
+    // cutoff — so the key carries a short hash of the full original name.
+    // Without it the second enrollment silently overwrites the first and
+    // switching back loads the wrong voiceprint.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    device.hash(&mut hasher);
+    let suffix = hasher.finish() as u32;
+    let base = if key.is_empty() {
         "unknown".to_string()
     } else {
         key
-    }
+    };
+    format!("{base}_{suffix:08x}")
 }
 
 /// Enrollment files are per-device: microphone identity changes the

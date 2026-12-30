@@ -108,6 +108,30 @@ jobs:
           }
           Compress-Archive -Path "$stage/*" -DestinationPath "${{ matrix.artifact }}"
 
+      - name: Build NSIS installer (windows x64)
+        if: matrix.artifact == 'submarine-windows-x64.zip'
+        shell: pwsh
+        run: |
+          # Per-user installer — the hard product constraint is that most
+          # target users lack admin rights, so the .nsi installs to
+          # %LOCALAPPDATA% and never elevates. The payload is the exact
+          # content of the zip package.
+          New-Item -ItemType Directory -Force -Path payload | Out-Null
+          Copy-Item submarine-package/* payload -Recurse
+          $version = "${{ github.ref_name }}" -replace '^v',''
+          # File paths in the script are repo-root-relative — run a copy from
+          # the root so payload/ and packaging/ resolve identically locally
+          # and in CI regardless of how NSIS treats script-relative paths.
+          Copy-Item packaging/windows-installer.nsi ./windows-installer-root.nsi
+          makensis /DVERSION="$version" ./windows-installer-root.nsi
+          if (!(Test-Path "submarine-windows-x64-setup.exe")) { throw "NSIS did not produce the installer" }
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.artifact == 'submarine-windows-x64.zip'
+        with:
+          name: submarine-windows-x64-setup.exe
+          path: submarine-windows-x64-setup.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}

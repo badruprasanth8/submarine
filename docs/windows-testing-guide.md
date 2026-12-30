@@ -21,7 +21,12 @@
 - Back in Submarine: Refresh devices
 - In Zoom/Teams audio settings: choose **CABLE Output** as your microphone
 
-**4. The proof — test your isolation panel**
+**4. New in v0.4.0 — three things worth trying**
+- **Strength dial** — in the setup card. At 100% you get full voiceprint isolation; drag lower and more natural room tone blends in. Try 100 vs 50 while listening to yourself.
+- **Hear yourself (headphones)** — checkbox near the bottom. Plug in headphones, toggle on, speak: you hear exactly what the meeting hears, live. This is the fastest trust-build.
+- **Studio mode** — bottom card. Pick any noisy recording you have (a voice memo, a meeting recording — mp3/m4a/wav all work) and it cleans it fully on-device. Then use the two play buttons to hear original vs cleaned side by side.
+
+**5. The proof — test your isolation panel**
 - Needs the virtual microphone installed (step 3) — it records what actually reaches meeting apps
 - Click record, speak for a few seconds with normal noise around you
 - Play back "what others hear" vs the original — you should clearly hear the difference

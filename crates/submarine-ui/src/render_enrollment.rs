@@ -19,7 +19,7 @@ impl crate::SubmarineApp {
         ui.label(egui::RichText::new("Voice enrollment").strong().size(16.0));
         ui.label(
             egui::RichText::new(
-                "best results in a quiet moment — noise in the recording weakens the isolation",
+                "best in a quiet moment — or hold the mic close to your mouth in a loud room",
             )
             .small()
             .color(egui::Color32::from_rgb(230, 180, 60)),

@@ -112,13 +112,18 @@ impl crate::SubmarineApp {
                 );
                 ui.add_space(6.0);
                 // Measured in docs/office-babble.md: noise baked into the
-                // enrollment costs ~4 dB of suppression on the interferers
-                // the model otherwise handles, and spectral cleanup of the
-                // recording makes it worse, so the quiet moment matters.
+                // enrollment costs a measured 8.6 dB of interferer
+                // suppression (bench harness, validation fixtures), and
+                // spectral cleanup of the recording recovers only 2 dB of
+                // that — so the quiet moment matters, and the close-talk
+                // fallback is the physically real alternative: voice a few
+                // centimeters from the mic is far louder than room noise
+                // meters away, whatever the room.
                 ui.label(
                     egui::RichText::new(
-                        "Best results in a quiet moment — noise in the recording \
-                         weakens the isolation learned from it.",
+                        "Best results in a quiet moment. Loud room? Hold the \
+                         microphone close to your mouth while recording — \
+                         close speech drowns out the noise around you.",
                     )
                     .color(egui::Color32::from_rgb(230, 180, 60)),
                 );

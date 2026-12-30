@@ -34,12 +34,18 @@ pub(crate) fn cable_present(output_devices: &[String]) -> bool {
 /// `runas` verb for UAC elevation all come free without extra crates.
 #[cfg(windows)]
 pub(crate) fn download_and_launch_installer() -> Result<String, String> {
+    if std::env::consts::ARCH == "aarch64" {
+        return Err(
+            "the virtual-cable driver does not exist for ARM64 Windows yet — use the browser extension instead"
+                .to_string(),
+        );
+    }
     let script = format!(
-        "$ErrorActionPreference='Stop'; \
+        "$ErrorActionPreference='Stop';          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; \
          $dir = Join-Path $env:TEMP 'submarine-vbcable'; \
          New-Item -ItemType Directory -Force -Path $dir | Out-Null; \
          $zip = Join-Path $dir 'vbcable.zip'; \
-         Invoke-WebRequest -Uri '{}' -OutFile $zip; \
+         Invoke-WebRequest -UseBasicParsing -Uri '{}' -OutFile $zip; \
          Expand-Archive -Force $zip $dir; \
          $setup = Get-ChildItem $dir -Filter 'VBCABLE_Setup_x64.exe' -Recurse | Select-Object -First 1; \
          if (!$setup) {{ throw 'installer exe not found in vendor zip' }}; \
@@ -52,7 +58,8 @@ pub(crate) fn download_and_launch_installer() -> Result<String, String> {
         .output()
         .map_err(|e| format!("could not start powershell: {e}"))?;
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+        Ok("approve the admin prompt, then click Install in the driver window — afterwards come back and press Refresh devices"
+            .to_string())
     } else {
         Err(format!(
             "download failed: {}",

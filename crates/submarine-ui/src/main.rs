@@ -259,6 +259,18 @@ impl SubmarineApp {
                         .small()
                         .color(egui::Color32::from_rgb(230, 180, 60)),
                 );
+            } else if crate::enrollment::recording_is_noisy(recorder) {
+                // Measured cost of a noisy enrollment: 8.6 dB of isolation
+                // lost (docs/office-babble.md). Save-time warnings arrive
+                // after the user already invested the recording — live
+                // feedback is what changes behavior in the moment.
+                ui.label(
+                    egui::RichText::new(
+                        "noisy — hold the mic close to your mouth, distance beats office noise",
+                    )
+                    .small()
+                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                );
             }
         } else {
             self.meter_level = 0.0;

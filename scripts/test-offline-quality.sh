@@ -13,7 +13,7 @@ if [[ -z "${ORT_DYLIB_PATH:-}" ]]; then
 fi
 
 mkdir -p "$out_dir"
-cargo build --release -q -p submarine-bench --examples
+cargo build --release -q -p submarine-bench --bins --examples
 
 for fixture in input_mixture target_only interferer_only noise_only; do
   ./target/release/submarine-bench \

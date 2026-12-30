@@ -118,6 +118,30 @@ modern office machine (half of one core), infeasible on 2012-class
 hardware — which rarely runs browser meetings anyway. Rerun on reference
 hardware before committing to the extension as the Windows v1.
 
+## Installation strategy: driver when possible, extension when not — user-approved
+
+Decision (product owner, December 2026): the Windows installer detects
+privileges and picks the best available mechanism rather than forcing one:
+
+1. **Admin available** → install the signed virtual-audio driver once.
+   Full coverage: every meeting app, desktop or browser, sees the virtual
+   microphone. Daily use needs no admin afterwards.
+2. **No admin** → offer the browser extension. Covers browser meetings
+   (Meet, Teams web, Zoom web — the majority of corporate usage) with
+   zero admin and zero driver. Honest about the gap: native desktop
+   meeting clients cannot be covered.
+3. **Neither possible** (no admin AND native-app-only user) → say so
+   plainly at install time. Never fail silently or pretend to work.
+4. **Admin arrives later** → offer the upgrade transparently: the
+   extension keeps working meanwhile; installing the driver extends
+   coverage without re-enrollment (shared enrollment files — the
+   KrispX user-confusion lesson).
+
+Linux and macOS need none of this ladder: Linux virtual devices are
+user-session objects today, and the macOS HAL plugin probably installs
+per-user. The ladder is Windows-specific because only Windows withholds
+a user-mode audio device API.
+
 ## Validation requirements before building
 
 - WASM inference cost measurement: the int8 model through

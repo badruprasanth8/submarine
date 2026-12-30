@@ -508,9 +508,11 @@ mod tests {
     use super::enrollment_voice_to_room_db;
 
     fn speech_bursts_over_bed(bed_amp: f32, voice_amp: f32) -> Vec<f32> {
-        // Five seconds: continuous noise bed plus loud speech bursts half
-        // the time — the shape of talking in a room.
-        let mut samples = vec![0.0f32; 16_000 * 5];
+        // Eight seconds: continuous noise bed plus loud speech bursts half
+        // the time — the shape of talking in a room. Needs 3+ seconds of
+        // voice content or the sparse-selection fallback legitimately keeps
+        // everything, which is what this helper exists to test against.
+        let mut samples = vec![0.0f32; 16_000 * 8];
         for (i, sample) in samples.iter_mut().enumerate() {
             let bed = bed_amp * if i % 2 == 0 { 0.7 } else { -0.7 };
             let voice = if (i / 4000) % 2 == 0 {

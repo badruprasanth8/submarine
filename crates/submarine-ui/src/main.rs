@@ -63,6 +63,10 @@ struct SubmarineApp {
     /// Set when a noisy enrollment was saved in the wizard — the warning
     /// renders on the hear-the-difference step so first-time users see it.
     pub(crate) enrollment_noise_warning: bool,
+    /// Set when a wizard enrollment's voice-to-room ratio collapsed below
+    /// 15 dB — the measured extraction failure mode, escalated past the
+    /// milder noise warning in the completion step.
+    pub(crate) enrollment_room_competes: bool,
     /// Studio file-cleaning job in flight, if any — progress atomics and
     /// the result channel the update loop polls.
     pub(crate) studio_job: Option<crate::studio::StudioJob>,
@@ -176,6 +180,7 @@ impl SubmarineApp {
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
             enrollment_noise_warning: false,
+            enrollment_room_competes: false,
             studio_job: None,
             studio_status: String::new(),
             studio_output: None,

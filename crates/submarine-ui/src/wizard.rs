@@ -167,6 +167,11 @@ impl crate::SubmarineApp {
                                                 &recorded,
                                                 source_rate,
                                             ) > -40.0;
+                                        self.enrollment_room_competes =
+                                            crate::enrollment::enrollment_voice_to_room_db(
+                                                &recorded,
+                                                source_rate,
+                                            ) < 15.0;
                                         self.wizard_step = Some(3);
                                         format!("enrolled ({seconds:.1}s)")
                                     }
@@ -198,7 +203,22 @@ impl crate::SubmarineApp {
                 }
             }
             3 => {
-                if self.enrollment_noise_warning {
+                if self.enrollment_room_competes {
+                    // The measured extraction failure mode: room bed at the
+                    // voice's own level. First-run users are exactly the
+                    // laptop-mic-across-the-desk population, so the wizard
+                    // carries the strongest form of the proximity message.
+                    ui.label(
+                        egui::RichText::new(
+                            "the room was nearly as loud as your voice — isolation \
+                             cannot separate that. Re-record with the microphone \
+                             much closer to your mouth; distance is the whole game",
+                        )
+                        .small()
+                        .color(egui::Color32::from_rgb(230, 100, 80)),
+                    );
+                    ui.add_space(6.0);
+                } else if self.enrollment_noise_warning {
                     ui.label(
                         egui::RichText::new(
                             "your enrollment had constant background noise — \

@@ -586,6 +586,13 @@ fn main() -> Result<()> {
                 };
                 let rms_dbfs = 20.0 * windowed_rms.max(1e-9).log10();
                 println!("input_rms_dbfs={rms_dbfs:.1}");
+                // The load number the UI surfaces as a live indicator —
+                // visible performance honesty in the style users know from
+                // competing products, and the same signal the automatic
+                // stepdown logic already acts on.
+                if load_ema >= 0.0 {
+                    println!("load_pct={:.0}", load_ema * 100.0);
+                }
                 if stage_frames > 0 {
                     let frames_f = stage_frames as f64;
                     println!(

@@ -170,6 +170,23 @@ impl crate::SubmarineApp {
                     .unwrap_or(0.0);
                 level_bar(ui, &mut self.engine_output_meter_level, level);
             });
+            // Live processing load — visible performance honesty: when this
+            // approaches 100% the machine cannot keep up and audio glitches.
+            if let Some(load) = self.engine_load_pct {
+                let color = if load > 70.0 {
+                    egui::Color32::from_rgb(230, 180, 60)
+                } else {
+                    egui::Color32::from_rgb(140, 150, 170)
+                };
+                ui.label(
+                    egui::RichText::new(format!("Load {load:.0}%"))
+                        .small()
+                        .color(color),
+                )
+                .on_hover_text(
+                    "share of each audio frame's time budget spent processing — near 100% the machine cannot keep up; switch to a lighter profile",
+                );
+            }
             // Stats arrive about once a second; the decay animation
             // between updates needs its own repaint clock.
             ui.ctx()

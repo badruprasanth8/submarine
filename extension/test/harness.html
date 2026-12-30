@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Submarine extension test</title></head>
+<body style="font-family:system-ui;background:#1a1d21;color:#ddd;padding:24px">
+<h2>getUserMedia test harness</h2>
+<p id="hook">hook: not detected</p>
+<p id="enroll">enrollment: not sent</p>
+<button id="go" style="font-size:16px;padding:8px 16px">start mic + record 8s</button>
+<p id="log"></p>
+<audio id="play" controls style="display:block;margin-top:12px"></audio>
+<script>
+const log = (m) => { document.getElementById('log').textContent += m + ' | '; console.log(m); };
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.submarineStatus) {
+    document.getElementById('hook').textContent = 'hook: ' + JSON.stringify(e.data.submarineStatus);
+  }
+});
+// load the enrollment wav and push it through the same window-message
+// channel the content script uses — exercises the real hook path
+async function pushEnrollment() {
+  const buf = await (await fetch('enrollment.wav')).arrayBuffer();
+  const ctx = new OfflineAudioContext(1, 1, 16000);
+  const audio = await ctx.decodeAudioData(buf);
+  const input = audio.getChannelData(0);
+  // resample to 16k if needed
+  let samples;
+  if (audio.sampleRate === 16000) samples = input;
+  else {
+    const ratio = 16000 / audio.sampleRate;
+    samples = new Float32Array(Math.floor(input.length * ratio));
+    for (let i = 0; i < samples.length; i++) samples[i] = input[Math.floor(i / ratio)];
+  }
+  window.postMessage({ submarineControl: 'enrollment', detail: { samples: Array.from(samples.subarray(0, 48000)) } }, '*');
+  document.getElementById('enroll').textContent = 'enrollment: sent ' + samples.length + ' samples @16k';
+}
+pushEnrollment().catch(e => log('enroll err ' + e.message));
+
+document.getElementById('go').onclick = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    log('got stream, tracks: ' + stream.getAudioTracks().map(t => t.label + '/' + t.readyState).join(','));
+    const rec = new MediaRecorder(stream);
+    const chunks = [];
+    rec.ondataavailable = (e) => chunks.push(e.data);
+    rec.onstop = () => {
+      const blob = new Blob(chunks, { type: rec.mimeType });
+      const url = URL.createObjectURL(blob);
+      document.getElementById('play').src = url;
+      // upload for offline measurement
+      const fd = new FormData();
+      fd.append('audio', blob, 'recording.webm');
+      fetch('/upload', { method: 'POST', body: fd }).then(() => log('uploaded')).catch(e => log('upload err'));
+      log('recorded ' + blob.size + ' bytes');
+    };
+    rec.start();
+    log('recording…');
+    setTimeout(() => { rec.stop(); stream.getTracks().forEach(t => t.stop()); log('stopped'); }, 8000);
+  } catch (e) {
+    log('gUM error: ' + e.message);
+  }
+};
+</script>
+</body>
+</html>

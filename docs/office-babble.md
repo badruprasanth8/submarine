@@ -54,6 +54,26 @@ it rated *higher* in listening (9/10 vs 8/10) while measuring −0.25 dB.
 Fidelity metrics measure fidelity, not quality; enrichment is a deliberate
 departure from fidelity.
 
+**Noisy enrollment destroys interferer rejection — while sounding fine.**
+Measured on fullband speech with a male-speech-babble bed mixed into the
+enrollment recording (the loud-office enrollment condition). Interferer-alone
+probe suppression through extraction:
+
+| enrollment | interferer suppression |
+|---|---|
+| clean | −17.3 dB |
+| babble bed 10 dB below the voice | −6.1 dB — **11 dB of isolation lost** |
+| babble bed 3 dB below the voice | +6.5 dB — isolation effectively gone |
+
+The insidious part: target-voice SI-SDR is *unchanged* by noisy enrollment
+(15.5 vs 15.4 dB) — your own voice still comes through clearly, so the
+damage is invisible in the test panel. What dies is the rejection of
+*other* voices: the embedding learned the babble as part of you. This is
+the measured justification for the enrollment noise warnings and the
+voice-to-room proximity guidance being prominent rather than advisory —
+and note the −10 dB-bed recording already sits at the edge of the 15 dB
+red-warning threshold, so the guidance fires before the catastrophic zone.
+
 **The same-pitch wall is real but narrower than documented.** It is not
 "male voices in general" — extraction handled a single same-gender
 interferer well at realistic levels. The wall is: competing voices at

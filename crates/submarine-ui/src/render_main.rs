@@ -148,11 +148,16 @@ impl crate::SubmarineApp {
             );
             if strength != self.settings.strength {
                 self.settings.strength = strength;
-                // Applying means an engine restart — far too heavy for
-                // every drag tick, so only the release commits.
-                if slider.drag_stopped() || slider.drag_released() {
-                    self.engine_setting_changed();
-                }
+                self.strength_drag_dirty = true;
+            }
+            // Applying means an engine restart — far too heavy for every
+            // drag tick, so only the release commits. The dirty flag must
+            // live outside the value comparison: the in-memory write above
+            // happens on every tick, so by the release frame the values
+            // are already equal and a nested check can never fire.
+            if self.strength_drag_dirty && (slider.drag_stopped() || slider.drag_released()) {
+                self.strength_drag_dirty = false;
+                self.engine_setting_changed();
             }
 
             ui.add_space(4.0);

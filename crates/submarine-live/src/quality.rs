@@ -65,6 +65,58 @@ impl InputQuality {
         20.0 * value.max(1e-9).log10()
     }
 
+    /// The most recent `count` window RMS values in time order. The ring
+    /// writes circularly once full, so raw vector order is not time order.
+    fn recent_windows(&self, count: usize) -> Vec<f32> {
+        let len = self.window_rms.len();
+        let take = count.min(len);
+        if len < WINDOW_RMS_CAPACITY {
+            return self.window_rms[len - take..].to_vec();
+        }
+        // Full ring: window_write is the oldest slot; the newest entry sits
+        // just before it. Walk backwards from the newest.
+        let mut out = Vec::with_capacity(take);
+        for i in 0..take {
+            let index = (self.window_write + WINDOW_RMS_CAPACITY - 1 - i) % WINDOW_RMS_CAPACITY;
+            out.push(self.window_rms[index]);
+        }
+        out
+    }
+
+    /// Live voice-to-room ratio in dB: the 90th-percentile 50 ms window
+    /// level minus the 10th-percentile noise floor, over the most recent
+    /// 45 seconds of input. This is the single dominant variable for
+    /// whether extraction can work mid-call (docs/office-babble.md,
+    /// fullband listening pass): the pipeline isolates voices only when
+    /// the voice is louder than the room at the microphone. None until
+    /// enough audio exists to judge.
+    pub(crate) fn voice_to_room_db(&self) -> Option<f64> {
+        // 45 seconds of 50 ms windows. Speech pauses recur every few
+        // seconds, so this is plenty for percentile stability — and the
+        // trailing length sets the reaction time when the room changes
+        // mid-call: measured on the validation rig, a two-minute window
+        // took 75-115 s to notice a sudden loud bed, too slow to act on;
+        // 45 s flushes in roughly half a minute. Below ~20 s the
+        // percentiles themselves are noise rather than distribution.
+        let windows = self.recent_windows(900);
+        if windows.len() < 400 {
+            return None;
+        }
+        let mut sorted = windows.clone();
+        sorted.sort_by(|a, b| a.total_cmp(b));
+        let p10 = sorted[sorted.len() / 10] as f64;
+        let p90 = sorted[sorted.len() * 9 / 10] as f64;
+        // Meaningless in silence: with nobody talking and a quiet room the
+        // distribution collapses and the ratio is near zero regardless of
+        // how good the mic position is. Only judge when loud-enough windows
+        // exist — either speech or a genuinely loud room bed, both of which
+        // are exactly the conditions the warning is for.
+        if Self::dbfs(p90) < -45.0 {
+            return None;
+        }
+        Some(Self::dbfs(p90) - Self::dbfs(p10))
+    }
+
     pub(crate) fn report(
         &self,
         callback_samples: u64,

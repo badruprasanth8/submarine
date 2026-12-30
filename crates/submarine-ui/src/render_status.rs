@@ -108,6 +108,22 @@ impl crate::SubmarineApp {
                     egui::Color32::from_rgb(140, 150, 170),
                 );
             });
+            // The mid-call version of the enrollment proximity guidance:
+            // enrollment happens once, but mic position is decided every
+            // day — laptop vs headset, headset slipped back, wrong input
+            // device. The ratio is the measured dominant variable for
+            // whether extraction can work at all (docs/office-babble.md).
+            if let Some(ratio) = self.engine_voice_to_room_db {
+                if ratio < 12.0 {
+                    ui.label(
+                        egui::RichText::new(
+                            "the room is competing with your voice — move the mic closer to your mouth",
+                        )
+                        .small()
+                        .color(egui::Color32::from_rgb(230, 100, 80)),
+                    );
+                }
+            }
             // Output is the proof the pipeline is rendering, not just
             // hearing: input can move while inference silently stalls.
             ui.horizontal(|ui| {

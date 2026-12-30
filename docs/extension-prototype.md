@@ -59,24 +59,42 @@ validation mixture (target voice + same-pitch interferer + office noise).
 - JS streaming port validated separately in Node at 0.9999 correlation
   with the Rust pipeline output on the same fixture
 
-## Known prototype gaps (honest list)
+## Validation status
+
+- validated end-to-end in a real two-party Jitsi meeting: the remote
+  listener hears the loud-office bed at ~1/9th of its real level (median
+  frame RMS 0.0088 vs 0.0758), speech peaks at full level, 250 inference
+  runs inside the production meeting app with zero CSP/cross-origin
+  failures — see the PR #115 measurement tables
+- Google Meet landing-page probe: hook installs, resources fetch, blob
+  workers construct. In-meeting CSP still untested (needs an account)
+
+## Known prototype gaps (honest list, current)
 
 - no flush path: the last ~16 ms of a segment is never emitted (live
   streaming never flushes, so this only matters for clipped endings)
-- underrun behavior is silence; no passthrough fallback mid-stream
-- enrollment must be a 16 kHz mono wav picked manually in the popup;
-  non-16k files get linear-resampled (prototype-grade)
 - no per-site enablement controls; the wrapper is on for every page
 - the extension is ~55 MB unpacked (model + wasm runtime dominate);
   the .crx zip compresses to substantially less but this needs a diet
   before store distribution (q8_mlp chunk is 11 MB vs 15.8, wasm binary
   can shrink with SIMD-only build)
-- inference timing on 2012-class hardware unknown — expect marginal;
-  frames_per_run and prefill may need tuning there
-- MediaRecorder-based test only; not yet validated against a real
-  WebRTC meeting (Google Meet etc.) — the CSP question for blob workers
-  on strict sites is open, though Chrome exempts chrome-extension
-  resource loads from page CSP
+- inference timing on 2012-class hardware unknown — the sustained-overload
+  stepdown bounds the failure mode (clean passthrough after ~8 s of
+  starvation) but real weak-hardware measurements are still needed
+- enrollment is per-browser, not yet shared with the desktop app's
+  enrollment files automatically (the file picker accepts the desktop
+  enrollment.wav as a manual bridge)
+
+## Fixed since the first prototype
+
+- underrun behavior was silence — the caller's voice dropped out exactly
+  on weak hardware. Now splices raw mic for the missing tail (fail-open),
+  and sustained overload steps down to clean passthrough entirely
+- enrollment was a manually picked wav file; the popup now records 5 s
+  of voice directly in the browser with a near-silence quality gate
+- blob-worker CSP, cross-origin resource loads, document_start injection
+  races, worklet module loading — all fixed and validated; see git history
+  for the browser-internals evidence
 
 ## Real-meeting validation (December 2026, meet.ffmuc.net — production Jitsi)
 

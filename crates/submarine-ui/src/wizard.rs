@@ -199,10 +199,19 @@ impl crate::SubmarineApp {
                 }
             }
             _ => {
-                ui.label(
-                    "Voice enrolled. Start the engine and select \
-                     'Submarine Microphone' as your mic in Zoom or Teams.",
-                );
+                // The device name differs by platform: the PulseAudio remap
+                // source on Linux, the VB-CABLE endpoint on Windows. macOS
+                // has no virtual mic yet — say the honest thing there.
+                #[cfg(target_os = "windows")]
+                let pick_copy = "Voice enrolled. Start the engine and select \
+                     'CABLE Output' as your mic in Zoom or Teams.";
+                #[cfg(target_os = "macos")]
+                let pick_copy = "Voice enrolled. Meeting routing is not built \
+                     on macOS yet — you can test your isolation in the panel below.";
+                #[cfg(all(unix, not(target_os = "macos")))]
+                let pick_copy = "Voice enrolled. Start the engine and select \
+                     'Submarine_Microphone' as your mic in Zoom or Teams.";
+                ui.label(pick_copy);
                 ui.add_space(16.0);
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;

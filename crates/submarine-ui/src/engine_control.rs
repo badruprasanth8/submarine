@@ -338,7 +338,7 @@ impl crate::SubmarineApp {
         match rx.try_recv() {
             Ok(Ok(_)) => {
                 self.driver_install_msg =
-                    "installer launched — approve the Windows admin prompt, then click Refresh devices"
+                    "installer launched — approve the admin prompt, click Install in the driver setup window, then Refresh devices here"
                         .to_string();
                 self.driver_install_rx = None;
                 self.output_devices = crate::devices_ui::enumerate_output_devices();

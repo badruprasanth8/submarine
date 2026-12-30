@@ -76,15 +76,21 @@ jobs:
             exit 1
           fi
 
-      - name: Run live virtual-microphone validation
+      - name: Run live virtual-microphone validation with metrics gate
         run: |
           mkdir -p validation-artifacts
           # The harness is system-level: it depends on the runner's PulseAudio
           # daemon clocking, which degrades unpredictably under host contention
           # (observed: output_dropped + massive stale_output_dropped with
           # healthy inference timing — a clocking failure, not an engine
-          # failure). Retry once so host-level noise does not block every PR;
-          # a genuine engine regression fails both attempts identically.
+          # failure). A capture can succeed at the harness level and still be
+          # noise-polluted — the original retry only re-ran harness CRASHES,
+          # while every observed flake was a metrics-gate failure on a
+          # "successful" capture. The metrics check therefore lives inside the
+          # attempt loop now: both stages must pass in the SAME attempt, and a
+          # genuine engine regression fails both attempts identically. The
+          # 15 s backoff lets fresh-runner audio-stack noise settle instead of
+          # re-rolling the same loaded dice immediately.
           status=1
           for attempt in 1 2; do
             set +e
@@ -92,40 +98,46 @@ jobs:
               validation-audio/target_enroll.wav \
               validation-audio/input_mixture.wav \
               10 2>&1 | tee "validation-artifacts/live_stdout_attempt${attempt}.log"
-            status=${PIPESTATUS[0]}
+            harness_status=${PIPESTATUS[0]}
             set -e
             cp "validation-artifacts/live_stdout_attempt${attempt}.log" validation-artifacts/live_stdout.log
             for file in live_test.log live_capture.raw live_capture.wav; do
               cp "$file" "validation-artifacts/attempt${attempt}_$file" 2>/dev/null || true
               cp "$file" validation-artifacts/ 2>/dev/null || true
             done
-            if ((status == 0)); then
-              echo "live validation passed on attempt $attempt"
-              break
+            if ((harness_status != 0)); then
+              echo "harness attempt $attempt failed with status $harness_status"
+            else
+              set +e
+              python3 scripts/check-live-validation.py \
+                --stdout validation-artifacts/live_stdout.log \
+                --engine-log validation-artifacts/live_test.log \
+                --json-out validation-artifacts/validation-metrics.json \
+                --capture-raw validation-artifacts/live_capture.raw \
+                --min-capture-s 7 \
+                --min-processed-s 5 \
+                --max-latency-ms 250 \
+                --min-envelope-score 0.5 \
+                --max-inference-p95-ms 20
+              metrics_status=$?
+              set -e
+              cp validation-artifacts/validation-metrics.json "validation-artifacts/attempt${attempt}_validation-metrics.json" 2>/dev/null || true
+              if ((metrics_status == 0)); then
+                echo "live validation passed on attempt $attempt"
+                status=0
+                break
+              fi
+              echo "metrics gate failed on attempt $attempt (status $metrics_status)"
             fi
-            echo "live validation attempt $attempt failed with status $status"
             if ((attempt == 1)); then
-              echo "retrying once — the failure signature is often host clocking noise"
-              sleep 2
+              echo "retrying once after backoff — the failure signature is often host clocking noise"
+              sleep 15
             fi
           done
           if ((status != 0)); then
-            echo "live validation harness failed on both attempts" >&2
-            exit "$status"
+            echo "live validation failed on both attempts" >&2
+            exit 1
           fi
-
-      - name: Check live validation metrics
-        run: |
-          python3 scripts/check-live-validation.py \
-            --stdout validation-artifacts/live_stdout.log \
-            --engine-log validation-artifacts/live_test.log \
-            --json-out validation-artifacts/validation-metrics.json \
-            --capture-raw validation-artifacts/live_capture.raw \
-            --min-capture-s 7 \
-            --min-processed-s 5 \
-            --max-latency-ms 250 \
-            --min-envelope-score 0.5 \
-            --max-inference-p95-ms 20
 
 
       - name: Install browser test dependencies

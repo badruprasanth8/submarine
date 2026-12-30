@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { width: 300px; font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #1a1d21; color: #d8dce2; }
+  h1 { font-size: 15px; margin: 0 0 4px; color: #eaecef; }
+  .sub { font-size: 11px; color: #8b929c; margin-bottom: 14px; }
+  .row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .label { font-size: 13px; }
+  button { background: #2e6fdb; color: white; border: none; border-radius: 6px; padding: 7px 12px; font-size: 12px; cursor: pointer; }
+  button.secondary { background: #33383f; }
+  input[type=file] { display: none; }
+  .status { font-size: 11px; color: #8b929c; margin-top: 10px; line-height: 1.5; }
+  .ok { color: #4ec977; }
+  .warn { color: #e5b567; }
+  #enrollInfo { font-size: 11px; margin-top: 4px; color: #8b929c; }
+  .toggle { position: relative; width: 38px; height: 20px; appearance: none; background: #33383f; border-radius: 10px; cursor: pointer; outline: none; }
+  .toggle:checked { background: #2e6fdb; }
+  .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: white; transition: left 0.15s; }
+  .toggle:checked::after { left: 20px; }
+</style>
+</head>
+<body>
+  <h1>Submarine</h1>
+  <div class="sub">voice isolation for browser meetings — all processing on this device</div>
+  <div class="row">
+    <span class="label">Isolation enabled</span>
+    <input type="checkbox" id="enabled" class="toggle" checked>
+  </div>
+  <div class="row">
+    <span class="label">Voice enrollment</span>
+    <button id="pick">Choose file…</button>
+  </div>
+  <input type="file" id="file" accept=".wav,audio/wav">
+  <div id="enrollInfo">no enrollment loaded — isolation inactive</div>
+  <div class="row" style="margin-top:12px">
+    <span class="label" style="font-size:11px;color:#8b929c">Use the enrollment.wav recorded in the Submarine desktop app, or any clean 3+ second recording of your voice at 16 kHz.</span>
+  </div>
+  <div class="status" id="status"></div>
+  <script src="popup.js"></script>
+</body>
+</html>

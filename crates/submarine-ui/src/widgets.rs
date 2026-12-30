@@ -5,6 +5,19 @@ use eframe::egui;
 /// smoothly between capture chunks. Green in the speech range, amber at
 /// the clipping edge.
 pub(crate) fn level_bar(ui: &mut egui::Ui, displayed: &mut f32, peak: f32) {
+    level_bar_tinted(ui, displayed, peak, egui::Color32::from_rgb(64, 200, 100));
+}
+
+/// `tint` is the healthy-signal color. Input and output meters use
+/// different tints so the before/after contrast reads at a glance —
+/// the visible proof of cleaning every competitor in this category
+/// builds their main screen around.
+pub(crate) fn level_bar_tinted(
+    ui: &mut egui::Ui,
+    displayed: &mut f32,
+    peak: f32,
+    tint: egui::Color32,
+) {
     // Rise fast, fall slow — matches how analog VU meters feel.
     if peak > *displayed {
         *displayed = peak;
@@ -25,7 +38,7 @@ pub(crate) fn level_bar(ui: &mut egui::Ui, displayed: &mut f32, peak: f32) {
         let color = if *displayed > 0.85 {
             egui::Color32::from_rgb(220, 90, 70)
         } else {
-            egui::Color32::from_rgb(64, 200, 100)
+            tint
         };
         ui.painter().rect_filled(fill, 4.0, color);
     }

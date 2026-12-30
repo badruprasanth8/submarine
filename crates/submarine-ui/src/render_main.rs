@@ -143,19 +143,27 @@ impl crate::SubmarineApp {
         // a frozen bar at zero means a dead or wrong input long
         // before anyone says "you are muted".
         if self.engine.is_some() {
+            // Raw input in grey-blue, isolated output in green — the
+            // before/after contrast is the visible proof of cleaning the
+            // whole category's main screens are built around.
             ui.horizontal(|ui| {
-                ui.label("Input");
+                ui.label("Your mic");
                 // -60..0 dBFS spans digital silence to full scale.
                 let level = self
                     .engine_input_dbfs
                     .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
                     .unwrap_or(0.0);
-                level_bar(ui, &mut self.engine_meter_level, level);
+                crate::widgets::level_bar_tinted(
+                    ui,
+                    &mut self.engine_meter_level,
+                    level,
+                    egui::Color32::from_rgb(140, 150, 170),
+                );
             });
             // Output is the proof the pipeline is rendering, not just
             // hearing: input can move while inference silently stalls.
             ui.horizontal(|ui| {
-                ui.label("Output");
+                ui.label("Submarine");
                 let level = self
                     .engine_output_dbfs
                     .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
@@ -386,6 +394,8 @@ impl crate::SubmarineApp {
                 }
             }
         }
+
+        self.render_meeting_guidance(ui);
 
         ui.add_space(8.0);
         ui.separator();
@@ -642,5 +652,50 @@ impl crate::SubmarineApp {
                     ui.monospace(line);
                 }
             });
+    }
+
+    /// The "I installed it — now what?" answer: where to pick the virtual
+    /// microphone inside each meeting app. Shown only while the routing
+    /// half exists (Linux virtual mic ready, or Windows cable installed)
+    /// because earlier than that the instructions are noise.
+    fn render_meeting_guidance(&self, ui: &mut egui::Ui) {
+        let mic_name = if cfg!(target_os = "linux") {
+            // device.description of the remap-source — how PulseAudio and
+            // PipeWire apps actually list it in their microphone pickers.
+            Some("Submarine_Microphone")
+        } else if cfg!(target_os = "windows")
+            && crate::driver_install::cable_present(&self.output_devices)
+        {
+            Some("CABLE Output")
+        } else {
+            None
+        };
+        let Some(mic_name) = mic_name else {
+            return;
+        };
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(
+            egui::RichText::new("Use it in your meetings")
+                .strong()
+                .size(16.0),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "In each app, open its audio settings and choose \"{mic_name}\" as the microphone:"
+            ))
+            .small(),
+        );
+        for (app, path) in [
+            ("Zoom", "Settings → Audio → Microphone"),
+            ("Microsoft Teams", "Settings → Devices → Microphone"),
+            ("Google Meet", "Settings → Audio → Microphone"),
+            ("Discord", "Settings → Voice & Video → Input Device"),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(app).strong().small());
+                ui.label(egui::RichText::new(path).small().weak());
+            });
+        }
     }
 }

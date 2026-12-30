@@ -9,9 +9,12 @@ class SubmarineProcessor extends AudioWorkletProcessor {
     super();
     this.inputPending = [];
     this.outputQueue = new Float32Array(0);
-    // ~64 ms of cushion: covers p95 WASM inference cost measured at 35 ms
-    // per run plus message jitter, at the price of added call latency.
-    this.prefill = 1024;
+    // 128 ms of cushion. Measured in the real-meeting validation: inference
+    // p95 spikes to 68 ms under browser load — above the 64 ms batch window
+    // — so the original one-batch prefill (64 ms) underruns exactly when the
+    // machine is busiest. Two batches absorb a full stalled run at the price
+    // of added call latency, which meeting applications already dwarf.
+    this.prefill = 2048;
     this.started = false;
     this.port.onmessage = (event) => {
       if (event.data.output) {

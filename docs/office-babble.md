@@ -61,8 +61,20 @@ Essentially no improvement. The reason is structural: a loud coherent
 interferer voice *is speech* — spectrally stationary speech energy in speech
 bands. The suppressor's noise-floor estimator correctly refuses to treat it
 as noise. Spectral subtraction cannot separate competing voices; that is
-exactly what the neural extractor is for. The cascade is not the answer and
-is not shipped in the engine; the bench flag remains for reproducibility.
+exactly what the neural extractor is for.
+
+**Refined verdict (later measurement): the cascade does not remove competing
+*speech*, but it does remove the residual noise *floor* — a different
+quantity the original experiment never measured.** On the extractor's output
+in the hardest validated scenario (4-talker babble, 0 dB SNR), the floor in
+speech pauses drops from −32.7 to −51.4 dBFS (~19 dB) with SI-SDR slightly
+improved (+0.43 dB, i.e. no harm to target speech). The loud-office bed leaks
+through the extractor as low-level nonstationary noise — audible as constant
+"soup" between words — and in the output domain that residual behaves like
+ordinary noise, which is exactly what spectral subtraction handles. The
+cascade is therefore shipped in the engine as a post-filter on the isolation
+output (same settings as the passthrough suppressor); what remains true is
+that it cannot and does not attenuate the interfering *voices* themselves.
 
 ## Implications
 

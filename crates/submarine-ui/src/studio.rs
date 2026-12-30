@@ -69,6 +69,80 @@ fn read_any_wav(path: &Path) -> Result<(Vec<f32>, usize)> {
     Ok((frames, spec.sample_rate as usize))
 }
 
+/// Decode any mainstream audio file to mono f32 with its rate: wav goes
+/// through the exact hound path, everything else (mp3, m4a/aac, flac,
+/// ogg, mp4 audio tracks) through symphonia — pure Rust, so no ffmpeg
+/// install is ever asked of the user. Real-world recordings are almost
+/// never wav; a studio that only accepts wav is a studio nobody uses.
+fn read_any_audio(path: &Path) -> Result<(Vec<f32>, usize)> {
+    let is_wav = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("wav"))
+        .unwrap_or(false);
+    if is_wav {
+        if let Ok(parsed) = read_any_wav(path) {
+            return Ok(parsed);
+        }
+        // A wav hound cannot parse (extensible-format oddities) still gets
+        // the symphonia attempt below rather than an error.
+    }
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::DecoderOptions;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+    let file = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let probed = symphonia::default::get_probe()
+        .format(
+            &Hint::new(),
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| anyhow!("unrecognized audio format: {e}"))?;
+    let mut format = probed.format;
+    let track = format
+        .default_track()
+        .ok_or_else(|| anyhow!("no audio track in file"))?;
+    let sample_rate = track
+        .codec_params
+        .sample_rate
+        .ok_or_else(|| anyhow!("unknown sample rate"))? as usize;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|e| anyhow!("no decoder for this codec: {e}"))?;
+    let track_id = track.id;
+    let mut mono: Vec<f32> = Vec::new();
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(_) => break, // end of stream
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            Err(_) => continue, // skip corrupt packets rather than fail the file
+        };
+        let spec = *decoded.spec();
+        let channels = spec.channels.count().max(1);
+        let mut buffer = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+        buffer.copy_interleaved_ref(decoded);
+        for frame in buffer.samples().chunks(channels) {
+            let sum: f32 = frame.iter().sum();
+            mono.push(sum / frame.len() as f32);
+        }
+    }
+    if mono.is_empty() {
+        return Err(anyhow!("no decodable audio in file"));
+    }
+    Ok((mono, sample_rate))
+}
+
 /// Clean one recording through the same chain the live engine runs —
 /// resample to the model rate, voiceprint isolation, the spectral
 /// postfilter that measured ~19 dB of pause-noise-floor improvement —
@@ -79,7 +153,7 @@ fn process_file(
     enrollment_paths: &[PathBuf],
     progress: &(AtomicUsize, AtomicUsize),
 ) -> Result<PathBuf> {
-    let (mono, rate) = read_any_wav(input)?;
+    let (mono, rate) = read_any_audio(input)?;
     if mono.len() < rate / 2 {
         return Err(anyhow!("file is shorter than half a second"));
     }
@@ -188,7 +262,10 @@ pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
     std::thread::spawn(move || {
         let result = (|| -> Result<PathBuf, String> {
             let picked = rfd::FileDialog::new()
-                .add_filter("audio", &["wav"])
+                .add_filter(
+                    "audio",
+                    &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "mp4"],
+                )
                 .set_title("Choose a recording to clean")
                 .pick_file()
                 .ok_or_else(|| "no file chosen".to_string())?;
@@ -263,6 +340,29 @@ mod acoustic_probe {
                 20.0 * (rms / raw_rms).log10()
             );
             std::fs::remove_file(&out).ok();
+        }
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    /// Format coverage runs in CI — unlike the model-gated chain tests,
+    /// decoding needs no neural weights, so a regression in the symphonia
+    /// assembly (channel interleave, rate detection) fails the build.
+    #[test]
+    fn decodes_compressed_formats() {
+        for fixture in ["sample.mp3", "sample.m4a"] {
+            let path = std::path::Path::new("../../validation-audio").join(fixture);
+            let (mono, rate) = super::read_any_audio(&path)
+                .unwrap_or_else(|e| panic!("{fixture} must decode: {e}"));
+            assert!(!mono.is_empty(), "{fixture} decoded empty");
+            assert!(rate >= 8_000, "{fixture} implausible rate {rate}");
+            // Two seconds of source audio, lossy padding aside.
+            assert!(
+                mono.len() > rate,
+                "{fixture} decoded implausibly short: {} samples at {rate}",
+                mono.len()
+            );
         }
     }
 }

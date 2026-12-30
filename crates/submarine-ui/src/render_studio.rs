@@ -10,15 +10,35 @@ impl crate::SubmarineApp {
         let mut finished = false;
         if let Some(job) = &self.studio_job {
             if let Ok(result) = job.result_rx.try_recv() {
-                self.studio_status = match result {
-                    Ok(path) => format!("saved {}", path.display()),
-                    Err(reason) => reason,
-                };
+                match result {
+                    Ok(path) => {
+                        self.studio_status = format!("saved {}", path.display());
+                        self.studio_output = Some(path);
+                    }
+                    Err(reason) => {
+                        self.studio_status = reason;
+                        self.studio_output = None;
+                    }
+                }
                 finished = true;
             }
         }
         if finished {
             self.studio_job = None;
+        }
+        if self.studio_playing {
+            let done = self
+                .playback
+                .as_ref()
+                .map(|playback| playback.done.load(std::sync::atomic::Ordering::Relaxed))
+                .unwrap_or(true);
+            if done {
+                self.playback = None;
+                self.studio_playing = false;
+            } else {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200));
+            }
         }
 
         ui.label(
@@ -52,7 +72,7 @@ impl crate::SubmarineApp {
             if ui
                 .add_enabled(enrolled, egui::Button::new("Choose a recording…"))
                 .on_hover_text(if enrolled {
-                    "WAV files in this version"
+                    "wav, mp3, m4a, flac, ogg, mp4 audio"
                 } else {
                     "enroll your voice first — studio uses your voiceprint"
                 })
@@ -74,6 +94,40 @@ impl crate::SubmarineApp {
                     .small()
                     .color(egui::Color32::from_gray(160)),
             );
+        }
+        // After a successful clean, offer instant playback — hearing the
+        // result inside the app is the difference between trusting the
+        // feature and hunting for the file in a media player.
+        if let Some(path) = self.studio_output.clone() {
+            if self.studio_job.is_none() {
+                let label = if self.studio_playing {
+                    "stop playback"
+                } else {
+                    "play cleaned recording"
+                };
+                if ui.button(label).clicked() {
+                    if self.studio_playing {
+                        self.playback = None;
+                        self.studio_playing = false;
+                    } else {
+                        match submarine_core::wav::read_wav(&path) {
+                            Ok(samples) => match crate::testpanel::start_playback(&samples, 16_000)
+                            {
+                                Ok(playback) => {
+                                    self.playback = Some(playback);
+                                    self.studio_playing = true;
+                                }
+                                Err(error) => {
+                                    self.studio_status = format!("playback failed: {error}");
+                                }
+                            },
+                            Err(error) => {
+                                self.studio_status = format!("read failed: {error}");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ libc = "0.2"
 ksni = { version = "0.4.0", features = ["blocking"] }
 submarine-core = { path = "../submarine-core" }
 rfd = "0.15"
+symphonia = { version = "0.5", features = ["all"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "2"

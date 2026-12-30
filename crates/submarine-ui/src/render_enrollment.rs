@@ -50,6 +50,7 @@ impl crate::SubmarineApp {
                             reason
                         } else {
                             let samples = resample_to_16k(&recorded, source_rate);
+                                let samples = crate::enrollment::select_voice_active_frames(&samples);
                             let Some(target) = self.next_enrollment_slot() else {
                                 self.enrollment_status =
                                     "group full (8 members) — delete a member file first"

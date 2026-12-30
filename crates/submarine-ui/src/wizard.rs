@@ -153,6 +153,8 @@ impl crate::SubmarineApp {
                                 reason
                             } else {
                                 let samples = resample_to_16k(&recorded, source_rate);
+                                let samples =
+                                    crate::enrollment::select_voice_active_frames(&samples);
                                 match write_wav16(
                                     &enrollment_write_path(self.settings.input_device.as_deref()),
                                     &samples,

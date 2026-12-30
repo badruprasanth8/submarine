@@ -1,7 +1,7 @@
 //! First-run onboarding wizard rendering.
 
 use crate::enrollment::{
-    enrollment_members, enrollment_path, enrollment_quality_failure, loudest_window,
+    enrollment_members, enrollment_quality_failure, enrollment_write_path, loudest_window,
     resample_to_16k, start_capture, write_wav16,
 };
 use crate::settings::IsolationMode;
@@ -113,7 +113,10 @@ impl crate::SubmarineApp {
                                 reason
                             } else {
                                 let samples = resample_to_16k(&recorded, source_rate);
-                                match write_wav16(&enrollment_path(), &samples) {
+                                match write_wav16(
+                                    &enrollment_write_path(self.settings.input_device.as_deref()),
+                                    &samples,
+                                ) {
                                     Ok(()) => {
                                         self.wizard_step = Some(3);
                                         format!("enrolled ({seconds:.1}s)")

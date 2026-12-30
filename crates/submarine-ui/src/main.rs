@@ -28,9 +28,9 @@ mod wizard;
 use devices_ui::{enumerate_output_devices, enumerate_selectable_inputs, virtual_mic_device_name};
 use engine::{Engine, EngineEvent};
 use enrollment::{
-    Capture, enrollment_members, enrollment_path, enrollment_quality_failure,
-    friendly_input_warning, model_files_missing, resample_to_16k, start_capture,
-    start_enrollment_recording, start_parec_recording, write_wav16,
+    Capture, enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
+    enrollment_write_path, friendly_input_warning, model_files_missing, resample_to_16k,
+    start_capture, start_enrollment_recording, start_parec_recording, write_wav16,
 };
 use settings::{IsolationMode, Profile, Settings, private_config_dir};
 use testpanel::{Playback, TestCapture, TestPhase, start_playback};
@@ -293,8 +293,9 @@ impl SubmarineApp {
     /// to member slots; otherwise they (over)write the primary enrollment.
     /// Returns None when every group slot is occupied — no silent overwrites.
     fn next_enrollment_slot(&self) -> Option<PathBuf> {
-        if self.settings.mode != IsolationMode::Group || !enrollment_path().exists() {
-            return Some(enrollment_path());
+        let device = self.settings.input_device.as_deref();
+        if self.settings.mode != IsolationMode::Group || !enrollment_path_for(device).exists() {
+            return Some(enrollment_write_path(device));
         }
         let dir = private_config_dir();
         for index in 2..=8 {

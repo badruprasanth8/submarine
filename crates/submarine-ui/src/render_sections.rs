@@ -103,6 +103,23 @@ impl crate::SubmarineApp {
                 if !self.driver_install_msg.is_empty() {
                     ui.label(egui::RichText::new(&self.driver_install_msg).small());
                 }
+                // The no-admin fallback the whole extension path exists for:
+                // locked-down corporate machines cannot install the driver,
+                // but most of their meetings run in a browser anyway, where
+                // the extension isolates the voice with zero admin and zero
+                // driver. Offer it at exactly the moment the user discovers
+                // they need it.
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "No admin on this machine? Meetings in Chrome or Edge still work:",
+                    )
+                    .small(),
+                );
+                ui.hyperlink_to(
+                    "get the browser extension (zero admin)",
+                    "https://github.com/badruprasanth8/submarine/releases/latest",
+                );
             }
         }
     }

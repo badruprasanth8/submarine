@@ -5,8 +5,8 @@
 
 use crate::capture::start_capture;
 use crate::enrollment::{
-    enrollment_members, enrollment_path_for, enrollment_quality_failure, friendly_capture_error,
-    resample_to_16k, write_wav16,
+    enrollment_members, enrollment_noise_floor_db, enrollment_path_for, enrollment_quality_failure,
+    friendly_capture_error, resample_to_16k, write_wav16,
 };
 use crate::settings::IsolationMode;
 use eframe::egui;
@@ -59,13 +59,24 @@ impl crate::SubmarineApp {
                             let saved = write_wav16(&target, &samples);
                             self.recording_device = None;
                             match saved {
-                                Ok(()) => format!(
-                                    "enrolled ({seconds:.1}s) as {}",
-                                    target
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().to_string())
-                                        .unwrap_or_default()
-                                ),
+                                Ok(()) => {
+                                    let floor_db =
+                                        enrollment_noise_floor_db(&recorded, source_rate);
+                                    let base = format!(
+                                        "enrolled ({seconds:.1}s) as {}",
+                                        target
+                                            .file_name()
+                                            .map(|n| n.to_string_lossy().to_string())
+                                            .unwrap_or_default()
+                                    );
+                                    if floor_db > -40.0 {
+                                        format!(
+                                            "{base} — warning: constant background noise in the recording weakens the isolation; re-record in a quieter moment when you can"
+                                        )
+                                    } else {
+                                        base
+                                    }
+                                }
                                 Err(error) => format!("save failed: {error}"),
                             }
                         };

@@ -37,7 +37,9 @@ impl eframe::App for crate::SubmarineApp {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.wizard_step.is_some() {
-                self.render_wizard(ui);
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    render_centered_column(ui, |ui| self.render_wizard_body(ui));
+                });
                 return;
             }
             // The full member list plus settings can exceed the default
@@ -47,26 +49,7 @@ impl eframe::App for crate::SubmarineApp {
                 // Center the content in a bounded column: on a maximized or
                 // wide window the controls otherwise cling to the upper-left
                 // corner with dead space everywhere else (E2E visual defect).
-                let content_width = 520.0_f32;
-                let available = ui.available_width();
-                if available > content_width + 24.0 {
-                    ui.horizontal(|ui| {
-                        ui.add_space((available - content_width) / 2.0);
-                        // allocate_ui would inherit the horizontal layout of
-                        // this centering row and smear every control into a
-                        // single inline row (E2E-verified defect); the column
-                        // layout must be forced back to vertical explicitly.
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(content_width, ui.available_height()),
-                            egui::Layout::top_down(egui::Align::Min),
-                            |ui| {
-                                self.render_main_column(ui);
-                            },
-                        );
-                    });
-                } else {
-                    self.render_main_column(ui);
-                }
+                render_centered_column(ui, |ui| self.render_main_column(ui));
             });
         });
     }
@@ -247,5 +230,28 @@ impl crate::SubmarineApp {
                     ui.monospace(line);
                 }
             });
+    }
+}
+
+/// Center content in a bounded column: on a maximized or wide window the
+/// controls otherwise cling to the upper-left corner with dead space
+/// everywhere else (E2E visual defect). allocate_ui would inherit the
+/// horizontal layout of the centering row and smear every control into a
+/// single inline row (E2E-verified defect); the column layout must be
+/// forced back to vertical explicitly.
+fn render_centered_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let content_width = 520.0_f32;
+    let available = ui.available_width();
+    if available > content_width + 24.0 {
+        ui.horizontal(|ui| {
+            ui.add_space((available - content_width) / 2.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(content_width, ui.available_height()),
+                egui::Layout::top_down(egui::Align::Min),
+                add,
+            );
+        });
+    } else {
+        add(ui);
     }
 }

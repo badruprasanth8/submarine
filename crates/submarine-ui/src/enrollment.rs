@@ -255,6 +255,22 @@ pub(crate) fn enrollment_noise_floor_db(samples: &[f32], source_rate: usize) -> 
     20.0 * p10.log10()
 }
 
+/// Live noisy-room feedback during recording: true once enough audio
+/// exists to judge and the quietest decile is still loud. Save-time
+/// warnings arrive too late — the loud-office user learns "hold the mic
+/// closer" WHILE the recording happens, not after wasting fifteen seconds.
+pub(crate) fn recording_is_noisy(recorder: &crate::capture::Capture) -> bool {
+    let rate = recorder.source_rate();
+    if rate == 0 {
+        return false;
+    }
+    let samples = recorder.take_samples();
+    if samples.len() < rate * 2 {
+        return false;
+    }
+    enrollment_noise_floor_db(&samples, rate) > -40.0
+}
+
 /// Existing enrollment recordings as (member index, path), primary first.
 /// Member numbering matches the engine's enrollment_2..8.wav slot scheme.
 pub(crate) fn enrollment_members() -> Vec<(u32, PathBuf)> {

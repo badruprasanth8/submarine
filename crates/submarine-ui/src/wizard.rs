@@ -22,10 +22,6 @@ impl crate::SubmarineApp {
     /// First-run onboarding: welcome → input device → voice enrollment → done.
     /// Deliberately linear and minimal, like the face-enrollment flow on
     /// phones: one decision per screen.
-    pub(crate) fn render_wizard(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| self.render_wizard_body(ui));
-    }
-
     pub(crate) fn render_wizard_body(&mut self, ui: &mut egui::Ui) {
         let step = self.wizard_step.unwrap_or(0);
         ui.add_space(30.0);
@@ -78,7 +74,7 @@ impl crate::SubmarineApp {
                     // list with no explanation. Say what is wrong and what to do.
                     ui.label(
                         egui::RichText::new(
-                            "No microphones found. Connect a microphone or headset,                              then restart the app — or continue with the system default                              and enroll later.",
+                            "No microphones found. Connect a microphone or headset, then restart the app — or continue with the system default and enroll later.",
                         )
                         .color(egui::Color32::from_rgb(230, 180, 60)),
                     );

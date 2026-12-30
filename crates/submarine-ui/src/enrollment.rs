@@ -228,6 +228,33 @@ pub(crate) fn enrollment_quality_failure(
     None
 }
 
+/// Noise-floor estimate of a recording: the 10th-percentile 20 ms-window
+/// RMS in dBFS. Speech recorded in a quiet room has near-silent pauses, so
+/// its floor sits far below -50 dB; a constant loud bed (office babble, fan,
+/// traffic) fills every pause and lifts the floor. Above -35 dB there is no
+/// quiet moment anywhere in the take — the embedding learns noise as part of
+/// the voice and isolation measurably weakens, so the UI warns at save time. The -40 dB threshold sits below the measured floor of the validated loud-office mixture (-36.7 dB) and above the -50 dB-or-deeper floor of normal room tone.
+pub(crate) fn enrollment_noise_floor_db(samples: &[f32], source_rate: usize) -> f32 {
+    if samples.is_empty() || source_rate == 0 {
+        return -100.0;
+    }
+    let window = source_rate / 50;
+    let mut windows: Vec<f32> = samples
+        .chunks(window.max(1))
+        .filter(|chunk| !chunk.is_empty())
+        .map(|chunk| {
+            let mean_sq: f32 = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32;
+            mean_sq.sqrt()
+        })
+        .collect();
+    if windows.is_empty() {
+        return -100.0;
+    }
+    windows.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p10 = windows[windows.len() / 10].max(1e-9);
+    20.0 * p10.log10()
+}
+
 /// Existing enrollment recordings as (member index, path), primary first.
 /// Member numbering matches the engine's enrollment_2..8.wav slot scheme.
 pub(crate) fn enrollment_members() -> Vec<(u32, PathBuf)> {
@@ -359,3 +386,40 @@ pub(crate) fn model_files_missing() -> bool {
 }
 
 // ---- enrollment recording ----
+
+#[cfg(test)]
+mod tests {
+    use super::enrollment_noise_floor_db;
+
+    #[test]
+    fn continuous_noise_lifts_the_floor() {
+        // Constant babble-like bed at -25 dBFS: no quiet moment anywhere.
+        let amp = 10f32.powf(-25.0 / 20.0);
+        let samples: Vec<f32> = (0..16_000 * 5)
+            .map(|i| amp * if i % 2 == 0 { 0.9 } else { -0.9 })
+            .collect();
+        let floor = enrollment_noise_floor_db(&samples, 16_000);
+        assert!(
+            floor > -30.0,
+            "noise bed floor {floor:.1} dB should be loud"
+        );
+    }
+
+    #[test]
+    fn speech_with_pauses_keeps_the_floor_low() {
+        // Loud bursts separated by true silence: the quiet pause windows
+        // dominate the 10th percentile and the floor stays deep.
+        let mut samples = vec![0.0f32; 16_000 * 5];
+        for burst in 0..4 {
+            let begin = 16_000 + burst * 800;
+            for i in 0..400 {
+                samples[begin + i] = 0.3 * if i % 2 == 0 { 1.0 } else { -1.0 };
+            }
+        }
+        let floor = enrollment_noise_floor_db(&samples, 16_000);
+        assert!(
+            floor < -80.0,
+            "paused speech floor {floor:.1} dB should be near silence"
+        );
+    }
+}

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Submarine
+Comment=Real-time voice isolation — all processing stays on the device
+Exec=submarine-ui
+Icon=submarine
+Type=Application
+Categories=AudioVideo;Audio;
+Terminal=false

@@ -1,6 +1,7 @@
 //! Test-your-isolation capture/playback plumbing.
 
-use crate::enrollment::{Capture, resample_linear};
+use crate::capture::Capture;
+use crate::enrollment::resample_linear;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::Arc;
 #[derive(Clone, Copy, PartialEq, Eq)]

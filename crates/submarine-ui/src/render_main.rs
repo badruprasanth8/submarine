@@ -3,10 +3,11 @@
 //! test panel, and engine log each frame.
 
 use crate::apply_autostart;
+use crate::capture::start_capture;
 use crate::devices_ui::{enumerate_output_devices, enumerate_selectable_inputs};
 use crate::enrollment::{
     enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
-    friendly_capture_error, friendly_input_warning, resample_to_16k, start_capture, write_wav16,
+    friendly_capture_error, friendly_input_warning, resample_to_16k, write_wav16,
 };
 use crate::settings::{IsolationMode, Profile};
 use crate::testpanel::start_playback;

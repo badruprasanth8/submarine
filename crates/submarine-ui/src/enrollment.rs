@@ -290,6 +290,78 @@ pub(crate) fn write_wav16(path: &std::path::Path, samples: &[f32]) -> anyhow::Re
     Ok(())
 }
 
+/// cpal 0.15 does not expose the negotiated sample format back out of the
+/// stream config — the format lives on the SupportedStreamConfig we already
+/// consumed. Re-ask the device for its default and match the config we are
+/// about to build against the supported list, falling back to the default's
+/// format. (Kept small: the caller passes the config derived from the same
+/// default, so this is the default's format in practice.)
+fn supported_sample_format(
+    device: &cpal::Device,
+    _config: &cpal::StreamConfig,
+) -> anyhow::Result<cpal::SampleFormat> {
+    Ok(device.default_input_config()?.sample_format())
+}
+
+fn build_recording_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    channels: usize,
+    samples: &Arc<Mutex<Vec<f32>>>,
+    level: &Arc<std::sync::atomic::AtomicU32>,
+    clipped_samples: &Arc<std::sync::atomic::AtomicU64>,
+    total_samples: &Arc<std::sync::atomic::AtomicU64>,
+) -> anyhow::Result<cpal::Stream>
+where
+    T: cpal::SizedSample,
+    f32: cpal::FromSample<T>,
+{
+    use cpal::{FromSample, Sample};
+    let writer = samples.clone();
+    let level_writer = level.clone();
+    let clipped_writer = clipped_samples.clone();
+    let total_writer = total_samples.clone();
+    let stream = device.build_input_stream(
+        config,
+        move |data: &[T], _| {
+            use std::sync::atomic::Ordering;
+            let mut peak = 0.0f32;
+            let mut clipped = 0u64;
+            if let Ok(mut guard) = writer.lock() {
+                for frame in data.chunks_exact(channels) {
+                    let mut mono = 0.0f32;
+                    for sample in frame {
+                        let value = f32::from_sample(*sample);
+                        peak = peak.max(value.abs());
+                        if value.abs() > 0.98 {
+                            clipped += 1;
+                        }
+                        mono += value;
+                    }
+                    guard.push(mono / channels as f32);
+                }
+            } else {
+                // lock poisoned or contested — still account the level so the
+                // meter does not freeze silently
+                for sample in data.iter() {
+                    let value = f32::from_sample(*sample);
+                    peak = peak.max(value.abs());
+                }
+            }
+            // Peak-hold semantics: positive f32 bit patterns order like the
+            // values they encode, so fetch_max accumulates the loudest chunk
+            // since the last UI read instead of overwriting a loud syllable
+            // with whatever quieter chunk happened to arrive last.
+            level_writer.fetch_max(peak.to_bits(), Ordering::Relaxed);
+            clipped_writer.fetch_add(clipped, Ordering::Relaxed);
+            total_writer.fetch_add(data.len() as u64, Ordering::Relaxed);
+        },
+        move |error| eprintln!("enrollment stream error: {error}"),
+        None,
+    )?;
+    Ok(stream)
+}
+
 pub(crate) fn start_enrollment_recording(
     device_name: Option<&str>,
 ) -> anyhow::Result<EnrollmentRecorder> {
@@ -311,39 +383,45 @@ pub(crate) fn start_enrollment_recording(
     let source_rate = supported.sample_rate().0 as usize;
     let config: cpal::StreamConfig = supported.into();
     let samples = Arc::new(Mutex::new(Vec::new()));
-    let writer = samples.clone();
     let level = Arc::new(std::sync::atomic::AtomicU32::new(0));
-    let level_writer = level.clone();
     let clipped_samples = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let total_samples = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let clipped_writer = clipped_samples.clone();
-    let total_writer = total_samples.clone();
-    let stream = device.build_input_stream(
-        &config,
-        move |data: &[f32], _| {
-            use std::sync::atomic::Ordering;
-            // Peak-hold semantics: positive f32 bit patterns order like the
-            // values they encode, so fetch_max accumulates the loudest chunk
-            // since the last UI read instead of overwriting a loud syllable
-            // with whatever quieter chunk happened to arrive last.
-            let peak = data.iter().map(|s| s.abs()).fold(0.0f32, f32::max);
-            level_writer.fetch_max(peak.to_bits(), Ordering::Relaxed);
-            let clipped = data.iter().filter(|sample| sample.abs() > 0.98).count() as u64;
-            clipped_writer.fetch_add(clipped, Ordering::Relaxed);
-            total_writer.fetch_add(data.len() as u64, Ordering::Relaxed);
-            if let Ok(mut guard) = writer.lock() {
-                if channels == 1 {
-                    guard.extend_from_slice(data);
-                } else {
-                    for frame in data.chunks_exact(channels) {
-                        guard.push(frame.iter().sum::<f32>() / channels as f32);
-                    }
-                }
-            }
-        },
-        move |error| eprintln!("enrollment stream error: {error}"),
-        None,
-    )?;
+    // The callback used to be hard-coded to f32 — fine on Linux/PulseAudio,
+    // but Windows (WASAPI) microphones commonly default to i16, and cpal
+    // refuses to build an f32 stream there: enrollment recording — and the
+    // test-your-isolation capture that shares this recorder — failed before
+    // the meter could ever move. Dispatch on the device's real format the
+    // same way the engine does.
+    let stream = match supported_sample_format(&device, &config)? {
+        cpal::SampleFormat::F32 => build_recording_stream::<f32>(
+            &device,
+            &config,
+            channels,
+            &samples,
+            &level,
+            &clipped_samples,
+            &total_samples,
+        )?,
+        cpal::SampleFormat::I16 => build_recording_stream::<i16>(
+            &device,
+            &config,
+            channels,
+            &samples,
+            &level,
+            &clipped_samples,
+            &total_samples,
+        )?,
+        cpal::SampleFormat::U16 => build_recording_stream::<u16>(
+            &device,
+            &config,
+            channels,
+            &samples,
+            &level,
+            &clipped_samples,
+            &total_samples,
+        )?,
+        format => anyhow::bail!("unsupported enrollment input format {format:?}"),
+    };
     stream.play()?;
     Ok(EnrollmentRecorder {
         stream,

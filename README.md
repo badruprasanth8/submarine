@@ -44,6 +44,18 @@ Download the archive for your platform from a release (or CI artifact) and extra
 
 The model weights are bundled inside the archive — extraction is the whole install.
 
+## Browser extension (no admin, ever — including locked-down Windows)
+
+For browser-based meetings (Zoom/Teams/Meet in Chrome or Edge) there is a
+second delivery path that needs **no admin rights on any platform, not even
+once**: the browser extension in `extension/`. It intercepts the meeting
+page's microphone capture and runs the exact same isolation model in WASM —
+all processing on-device. Validated end-to-end in a real two-party Jitsi
+meeting: the remote listener hears the loud-office bed at ~1/9th of its real
+level. This is the answer for corporate machines where installing anything
+is impossible. Status: prototype — see `docs/extension-prototype.md` for the
+measured numbers, the browser-internals evidence, and the honest gap list.
+
 Platform minimums: Windows 10+, macOS 14+ (the bundled ONNX
 Runtime 1.32 is built for the macOS 14 SDK), or 64-bit Linux with
 glibc 2.35+. Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.

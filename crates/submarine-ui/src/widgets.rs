@@ -43,3 +43,22 @@ pub(crate) fn level_bar_tinted(
         ui.painter().rect_filled(fill, 4.0, color);
     }
 }
+
+/// A subtle section card: barely-lighter fill, rounded corners, breathing
+/// room inside. Grouping the panel into cards is what makes the sections
+/// scannable at a glance instead of one long undifferentiated list —
+/// the Hush/NVIDIA layout lesson from docs/competitor-ui-analysis.md.
+pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::default()
+        .fill(egui::Color32::from_gray(46))
+        .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(60)))
+        .rounding(egui::Rounding::same(8))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            // Cards size to their content by default, which makes sibling
+            // cards ragged widths; the column reads calmer when every card
+            // fills it uniformly.
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
+}

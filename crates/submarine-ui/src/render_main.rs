@@ -74,109 +74,113 @@ impl eframe::App for crate::SubmarineApp {
 
 impl crate::SubmarineApp {
     fn render_main_column(&mut self, ui: &mut egui::Ui) {
-        self.render_status_header(ui);
-
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(
-            egui::RichText::new("Performance profile")
-                .strong()
-                .size(16.0),
-        );
-        ui.horizontal(|ui| {
-            for (profile, label, hint) in [
-                (Profile::Low, "Low", "oldest hardware, least CPU"),
-                (Profile::Balanced, "Balanced", "default"),
-                (Profile::Strong, "Strong", "best quality, more CPU"),
-            ] {
-                if ui
-                    .radio_value(&mut self.settings.profile, profile, label)
-                    .on_hover_text(hint)
-                    .changed()
-                {
-                    self.engine_setting_changed();
-                }
-            }
+        crate::widgets::card(ui, |ui| {
+            self.render_status_header(ui);
         });
 
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("Isolation mode").strong().size(16.0));
-        let previous_mode = self.settings.mode;
-        egui::ComboBox::from_id_salt("mode")
-            .selected_text(self.settings.mode.label())
-            .show_ui(ui, |ui| {
-                for mode in [
-                    IsolationMode::Individual,
-                    IsolationMode::Group,
-                    IsolationMode::GroupNoFilter,
+        crate::widgets::card(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Performance profile")
+                    .strong()
+                    .size(16.0),
+            );
+            ui.horizontal(|ui| {
+                for (profile, label, hint) in [
+                    (Profile::Low, "Low", "oldest hardware, least CPU"),
+                    (Profile::Balanced, "Balanced", "default"),
+                    (Profile::Strong, "Strong", "best quality, more CPU"),
                 ] {
-                    ui.selectable_value(&mut self.settings.mode, mode, mode.label());
-                }
-            });
-        if self.settings.mode != previous_mode {
-            self.engine_setting_changed();
-        }
-
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("Input device").strong().size(16.0));
-        let selected = self
-            .settings
-            .input_device
-            .as_deref()
-            .and_then(|value| {
-                self.devices
-                    .iter()
-                    .find(|(_, candidate)| candidate == value)
-                    .map(|(label, _)| label.clone())
-            })
-            // A saved device missing from the current enumeration —
-            // unplugged — still displays its raw value so the user
-            // can see what the engine is being asked for.
-            .or_else(|| self.settings.input_device.clone())
-            .unwrap_or_else(|| "system default".to_string());
-        egui::ComboBox::from_id_salt("device")
-            .selected_text(selected)
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(self.settings.input_device.is_none(), "system default")
-                    .clicked()
-                {
-                    self.settings.input_device = None;
-                    self.engine_setting_changed();
-                }
-                for (label, value) in self.devices.clone() {
                     if ui
-                        .selectable_label(
-                            self.settings.input_device.as_deref() == Some(value.as_str()),
-                            &label,
-                        )
-                        .clicked()
+                        .radio_value(&mut self.settings.profile, profile, label)
+                        .on_hover_text(hint)
+                        .changed()
                     {
-                        self.settings.input_device = Some(value);
                         self.engine_setting_changed();
                     }
                 }
             });
-        if ui.button("Refresh devices").clicked() {
-            self.devices = enumerate_selectable_inputs();
-            self.output_devices = enumerate_output_devices();
-        }
 
-        self.render_output_section(ui);
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Isolation mode").strong().size(16.0));
+            let previous_mode = self.settings.mode;
+            egui::ComboBox::from_id_salt("mode")
+                .selected_text(self.settings.mode.label())
+                .show_ui(ui, |ui| {
+                    for mode in [
+                        IsolationMode::Individual,
+                        IsolationMode::Group,
+                        IsolationMode::GroupNoFilter,
+                    ] {
+                        ui.selectable_value(&mut self.settings.mode, mode, mode.label());
+                    }
+                });
+            if self.settings.mode != previous_mode {
+                self.engine_setting_changed();
+            }
 
-        self.render_meeting_guidance(ui);
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Input device").strong().size(16.0));
+            let selected = self
+                .settings
+                .input_device
+                .as_deref()
+                .and_then(|value| {
+                    self.devices
+                        .iter()
+                        .find(|(_, candidate)| candidate == value)
+                        .map(|(label, _)| label.clone())
+                })
+                // A saved device missing from the current enumeration —
+                // unplugged — still displays its raw value so the user
+                // can see what the engine is being asked for.
+                .or_else(|| self.settings.input_device.clone())
+                .unwrap_or_else(|| "system default".to_string());
+            egui::ComboBox::from_id_salt("device")
+                .selected_text(selected)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(self.settings.input_device.is_none(), "system default")
+                        .clicked()
+                    {
+                        self.settings.input_device = None;
+                        self.engine_setting_changed();
+                    }
+                    for (label, value) in self.devices.clone() {
+                        if ui
+                            .selectable_label(
+                                self.settings.input_device.as_deref() == Some(value.as_str()),
+                                &label,
+                            )
+                            .clicked()
+                        {
+                            self.settings.input_device = Some(value);
+                            self.engine_setting_changed();
+                        }
+                    }
+                });
+            if ui.button("Refresh devices").clicked() {
+                self.devices = enumerate_selectable_inputs();
+                self.output_devices = enumerate_output_devices();
+            }
 
-        self.render_enrollment_section(ui);
+            self.render_output_section(ui);
 
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(
-            egui::RichText::new("Test your isolation")
-                .strong()
-                .size(16.0),
-        );
-        ui.add_space(4.0);
-        self.render_test_panel(ui);
+            self.render_meeting_guidance(ui);
+        });
+
+        crate::widgets::card(ui, |ui| {
+            self.render_enrollment_section(ui);
+        });
+
+        crate::widgets::card(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Test your isolation")
+                    .strong()
+                    .size(16.0),
+            );
+            ui.add_space(4.0);
+            self.render_test_panel(ui);
+        });
 
         ui.add_space(8.0);
         ui.separator();

@@ -40,6 +40,10 @@ pub(crate) struct WorkerInput {
     pub(crate) bluetooth_detected: bool,
     pub(crate) input_rx: rtrb::Consumer<f32>,
     pub(crate) output_tx: rtrb::Producer<f32>,
+    /// Listen-to-yourself monitor: a second output tap into the user's
+    /// headphones carrying exactly what the meeting receives. Independent
+    /// ring and rate — the monitor device has its own clock.
+    pub(crate) monitor: Option<(rtrb::Producer<f32>, u32)>,
 }
 
 pub(crate) type WorkerOutput = (
@@ -75,6 +79,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
         bluetooth_detected,
         mut input_rx,
         mut output_tx,
+        mut monitor,
     } = input;
     // Passthrough keeps the microphone's native rate end to end so the
     // no-filter mode does not lose frequencies above 8 kHz.
@@ -92,6 +97,18 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     let output_frame = (output_rate as usize * output_resample_ms / 1000).max(4);
     let mut output_resampler =
         FixedOutputSincResampler::new(processing_rate, output_rate, output_frame)?;
+    let mut monitor_resampler = match &monitor {
+        Some((_, monitor_rate)) => {
+            let monitor_frame = (*monitor_rate as usize * output_resample_ms / 1000).max(4);
+            Some(FixedOutputSincResampler::new(
+                processing_rate,
+                *monitor_rate,
+                monitor_frame,
+            )?)
+        }
+        None => None,
+    };
+    let mut monitor_scratch = Vec::with_capacity(4096);
     let mut drift = QueueDrift::new(
         prefill + output_rate as usize * frame_ms / 2000,
         output_rate,
@@ -264,6 +281,14 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                 output_samples += 1;
             }
             output_dropped += push_output(&mut output_tx, &rendered_output) as u64;
+            if let (Some((monitor_tx, _)), Some(monitor_resampler)) =
+                (monitor.as_mut(), monitor_resampler.as_mut())
+            {
+                monitor_scratch.clear();
+                monitor_resampler.process(&rendered, &mut monitor_scratch)?;
+                gain.apply(&mut monitor_scratch);
+                push_output(monitor_tx, &monitor_scratch);
+            }
             saw_rendered_output |= !rendered_output.is_empty();
             let queued = output_capacity.saturating_sub(output_tx.slots());
             if saw_rendered_output {

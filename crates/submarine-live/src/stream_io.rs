@@ -3,7 +3,7 @@
 use crate::quality::{ClippingDetector, InputCallbackStats, OutputStats};
 use anyhow::Result;
 use cpal::traits::DeviceTrait;
-use cpal::{FromSample, Sample, SizedSample};
+use cpal::{FromSample, Sample, SampleFormat, SizedSample};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -163,4 +163,93 @@ pub(crate) fn push_output(producer: &mut rtrb::Producer<f32>, samples: &[f32]) -
         }
     }
     dropped
+}
+/// Builds the headphone-monitor tap: opens the default output device and
+/// returns its stream plus the producer/rate the worker tees into. Returns
+/// (None, None) — with a plain-logged reason — when monitoring is
+/// impossible, because a missing monitor must never kill the engine.
+pub(crate) fn build_monitor(
+    meeting_device: &cpal::Device,
+    prefill: usize,
+) -> (Option<cpal::Stream>, Option<(rtrb::Producer<f32>, u32)>) {
+    use cpal::traits::{DeviceTrait, HostTrait};
+    // The engine pins PULSE_SINK process-wide to route the meeting output
+    // into the virtual microphone — which would drag the monitor there too,
+    // feeding the meeting a copy of itself. The pulse plugin reads the
+    // variable at stream creation, so swap it to the server's real default
+    // sink just for the monitor's construction. cpal opens no other streams
+    // concurrently here, and the mutation is restored immediately after.
+    let mut restore_sink: Option<String> = None;
+    if cfg!(target_os = "linux") {
+        if let Ok(output) = std::process::Command::new("pactl")
+            .arg("get-default-sink")
+            .output()
+        {
+            if output.status.success() {
+                let sink = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                if !sink.is_empty() {
+                    unsafe {
+                        restore_sink = std::env::var("PULSE_SINK").ok();
+                        std::env::set_var("PULSE_SINK", &sink);
+                    }
+                }
+            }
+        }
+    }
+    let device = cpal::default_host().default_output_device();
+    let Some(device) = device else {
+        eprintln!("monitor disabled: no default output device");
+        return (None, None);
+    };
+    let same_as_meeting = device
+        .name()
+        .ok()
+        .zip(meeting_device.name().ok())
+        .map(|(a, b)| a == b)
+        .unwrap_or(false);
+    if same_as_meeting {
+        eprintln!("monitor disabled: default output is the virtual microphone itself");
+        return (None, None);
+    }
+    let Ok(supported) = device.default_output_config() else {
+        eprintln!("monitor disabled: could not read output device config");
+        return (None, None);
+    };
+    let rate = supported.sample_rate().0;
+    let format = supported.sample_format();
+    let config: cpal::StreamConfig = supported.into();
+    let (tx, rx) = rtrb::RingBuffer::<f32>::new((rate * 2) as usize);
+    let stats = OutputStats::new();
+    let started = Arc::new(AtomicBool::new(false));
+    let errors = Arc::new(AtomicU64::new(0));
+    let stream = match format {
+        SampleFormat::F32 => {
+            build_output::<f32>(&device, &config, rx, stats, started, prefill, errors)
+        }
+        SampleFormat::I16 => {
+            build_output::<i16>(&device, &config, rx, stats, started, prefill, errors)
+        }
+        SampleFormat::U16 => {
+            build_output::<u16>(&device, &config, rx, stats, started, prefill, errors)
+        }
+        other => {
+            eprintln!("monitor disabled: unsupported output format {other:?}");
+            return (None, None);
+        }
+    };
+    if cfg!(target_os = "linux") {
+        unsafe {
+            match restore_sink {
+                Some(previous) => std::env::set_var("PULSE_SINK", previous),
+                None => std::env::remove_var("PULSE_SINK"),
+            }
+        }
+    }
+    match stream {
+        Ok(stream) => (Some(stream), Some((tx, rate))),
+        Err(error) => {
+            eprintln!("monitor disabled: could not open output stream: {error}");
+            (None, None)
+        }
+    }
 }

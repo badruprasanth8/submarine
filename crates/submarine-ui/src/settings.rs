@@ -64,6 +64,10 @@ pub(crate) struct Settings {
     /// no-filter mode instead.
     #[serde(default = "default_strength")]
     pub(crate) strength: u32,
+    /// Listen-to-yourself headphone monitor — hear exactly what the
+    /// meeting hears, live.
+    #[serde(default)]
+    pub(crate) monitor: bool,
     /// Whether the engine should be running. Persisted so a relaunch —
     /// above all the start-with-computer launch — restores the state the
     /// user left the app in instead of always booting silent.
@@ -89,6 +93,7 @@ impl Default for Settings {
             start_with_computer: false,
             minimize_to_tray: true,
             strength: 100,
+            monitor: false,
             enrichment: true,
             engine_enabled: false,
         }

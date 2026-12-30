@@ -83,6 +83,10 @@ impl Engine {
                 format!("{:.2}", settings.strength as f32 / 100.0),
             )
             .env(
+                "SUBMARINE_MONITOR",
+                if settings.monitor { "1" } else { "0" },
+            )
+            .env(
                 "SUBMARINE_ENRICH",
                 if settings.enrichment { "on" } else { "off" },
             )

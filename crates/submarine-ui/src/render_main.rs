@@ -158,7 +158,7 @@ impl crate::SubmarineApp {
                 // live outside the value comparison: the in-memory write above
                 // happens on every tick, so by the release frame the values
                 // are already equal and a nested check can never fire.
-                if self.strength_drag_dirty && (slider.drag_stopped() || slider.drag_released()) {
+                if self.strength_drag_dirty && (slider.drag_stopped()) {
                     self.strength_drag_dirty = false;
                     self.engine_setting_changed();
                 }

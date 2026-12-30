@@ -6,7 +6,7 @@
 use crate::capture::start_capture;
 use crate::enrollment::{
     enrollment_members, enrollment_noise_floor_db, enrollment_path_for, enrollment_quality_failure,
-    friendly_capture_error, resample_to_16k, write_wav16,
+    enrollment_voice_to_room_db, friendly_capture_error, resample_to_16k, write_wav16,
 };
 use crate::settings::IsolationMode;
 use eframe::egui;
@@ -69,7 +69,13 @@ impl crate::SubmarineApp {
                                             .map(|n| n.to_string_lossy().to_string())
                                             .unwrap_or_default()
                                     );
-                                    if floor_db > -40.0 {
+                                    let voice_to_room =
+                                        enrollment_voice_to_room_db(&recorded, source_rate);
+                                    if voice_to_room < 15.0 {
+                                        format!(
+                                            "{base} — warning: the room was nearly as loud as your voice; isolation cannot separate that. Re-record with the mic much closer to your mouth — distance is the whole game"
+                                        )
+                                    } else if floor_db > -40.0 {
                                         format!(
                                             "{base} — warning: constant background noise in the recording weakens the isolation; re-record in a quieter moment when you can"
                                         )

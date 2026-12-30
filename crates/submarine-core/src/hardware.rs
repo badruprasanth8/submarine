@@ -5,6 +5,8 @@
 //! code compiles on Linux, Windows, and macOS without cfg noise.
 
 #[derive(Clone, Debug)]
+/// Hardware capability probe result: CPU model, core count, memory, and
+/// SIMD feature flags, reported to the UI and copied into diagnostics.
 pub struct HardwareInfo {
     pub os: &'static str,
     pub arch: &'static str,
@@ -97,6 +99,9 @@ fn memory_total_system() -> Option<u64> {
     None
 }
 
+/// Probe the local machine without dependencies — reads /proc on Linux
+/// and falls back to compile-time environment information elsewhere, so the
+/// same code compiles on all three desktop platforms without cfg noise.
 pub fn detect_hardware() -> HardwareInfo {
     let total_memory_kib = memory_total_system();
 

@@ -10,8 +10,13 @@ use std::path::Path;
 
 use crate::SAMPLE_RATE;
 
+/// One enrollment phrase is exactly three seconds at the model rate —
+/// the unit the multi-phrase conditioning concatenates along time.
 pub const ENROLLMENT_SAMPLES: usize = 3 * SAMPLE_RATE;
 
+/// Read a mono wav as normalized f32 at any integer bit depth (8/16/24
+/// scaled by PCM depth, float passed through). Stereo files are downmixed.
+/// Resampling to the model rate is the caller's job — see resample.rs.
 pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
     let mut reader =
         hound::WavReader::open(path).with_context(|| format!("open {}", path.display()))?;
@@ -47,6 +52,7 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
     Ok(out)
 }
 
+/// Write mono f32 samples as a 16-bit PCM wav at the model rate.
 pub fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -93,6 +99,9 @@ fn loud_sample(audio: &[f32], seconds: f32, within_seconds: f32) -> Vec<f32> {
     segment[begin..begin + (seconds * SAMPLE_RATE as f32) as usize].to_vec()
 }
 
+/// Fit an arbitrary recording to a single enrollment phrase: exact-length
+/// input passes through; longer takes crop to their loudest 3-second window
+/// so quiet padding never dilutes the conditioning.
 pub fn fit_enrollment_sample(sample: &[f32]) -> Result<Vec<f32>> {
     if sample.len() < ENROLLMENT_SAMPLES {
         return Err(anyhow!("voice sample must be at least 3 seconds"));

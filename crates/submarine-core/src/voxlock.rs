@@ -58,6 +58,10 @@ fn squared_hann_window() -> Vec<f32> {
         .collect()
 }
 
+/// The loaded voice-isolation model: enrollment and chunk inference
+/// sessions plus the tensor geometry they declare. Construction loads the
+/// ONNX Runtime library and both model files, so failure here means missing
+/// or incompatible runtime assets.
 pub struct VoxLock {
     enroll: Session,
     chunk: Session,
@@ -156,6 +160,8 @@ impl VoxLock {
 }
 
 #[derive(Clone, Debug, Default)]
+/// Raw per-run inference timings and frame counts, collected for the
+/// percentile summary printed in validation and CI metrics.
 pub struct InferenceStats {
     pub run_times_ms: Vec<f32>,
     pub run_frames: Vec<usize>,
@@ -179,6 +185,8 @@ impl InferenceStats {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
+/// Percentile summary of inference cost: p50/p95/max milliseconds per
+/// run — the feasibility evidence the validation requirements ask for.
 pub struct InferenceSummary {
     pub inference_runs: usize,
     pub frames_processed: usize,

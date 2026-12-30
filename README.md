@@ -6,7 +6,14 @@ The goal is not ordinary noise suppression. The target product keeps the enrolle
 
 ## Status
 
-**v0.1.0 public preview released** — [download archives](https://github.com/badruprasanth8/submarine/releases/tag/v0.1.0). Linux works end-to-end today; Windows/macOS ship the engine and UI but their virtual-microphone backends are still in validation.
+**Public preview** — grab the [latest release](https://github.com/badruprasanth8/submarine/releases/latest). Linux works end-to-end today; Windows works end-to-end with the one-click virtual-cable driver install (one-time admin); macOS ships the engine and UI but its virtual-microphone backend is still unbuilt — on macOS the browser extension is the meeting path today.
+
+Feature surface beyond the live microphone:
+
+- **Studio mode** — drop any recording (wav/mp3/m4a/flac/ogg) in the app, get a cleaned WAV back. Same neural chain, fully on-device, no upload, no limits. What Adobe Podcast Enhance charges a subscription and a cloud upload for.
+- **Isolation-strength dial (30–100%)** — full voiceprint isolation at 100, or blend in natural room tone lower down so your voice never sounds over-processed. The control NVIDIA users mass-downgraded to keep and Adobe paywalls; nobody else free and open-source has it.
+- **Hear yourself (headphones)** — live monitor of exactly what the meeting hears, not a recording. The fastest way to trust what the isolation does.
+- **Trust surface** — `docs/trust.md`: measured memory footprint (~105 MB), complete network-behavior audit, honest uninstall semantics, and the anti-roadmap (no accounts, no telemetry, no feature-creep).
 
 What it measurably does today (method and raw data in `docs/office-babble.md`):
 
@@ -42,7 +49,7 @@ Download for your platform from the [latest release](https://github.com/badrupra
 | Linux arm64 | `submarine-linux-arm64.tar.gz` | extract anywhere |
 | Windows arm64 | `submarine-windows-arm64.zip` | extract anywhere |
 
-The model weights are bundled inside every download — installation is the whole setup. Platform minimums: Windows 10+, macOS 14+, glibc ≥ 2.35 Linux. Windows/macOS virtual-microphone backends are still in validation (issues #8/#9) — on those platforms the extension below is how you get into meetings today.
+The model weights are bundled inside every download — installation is the whole setup. Platform minimums: Windows 10+, macOS 14+, glibc ≥ 2.35 Linux. Windows reaches meetings through the one-click VB-CABLE driver install inside the app (one-time admin prompt); macOS virtual-microphone is still unbuilt (issue #9) — there the extension below is how you get into meetings today.
 
 ## Browser extension (no admin, ever — including locked-down Windows)
 

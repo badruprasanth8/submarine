@@ -66,7 +66,10 @@ impl Engine {
         };
         let mut command = Command::new(binary);
         command
-            .arg(enrollment_argument(settings.mode))
+            .arg(enrollment_argument(
+                settings.mode,
+                settings.input_device.as_deref(),
+            ))
             // seconds=0: continuous mode, runs until stopped.
             .arg("0")
             .arg(input_route)

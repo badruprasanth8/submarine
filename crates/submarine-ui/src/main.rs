@@ -28,9 +28,9 @@ mod wizard;
 use devices_ui::{enumerate_output_devices, enumerate_selectable_inputs, virtual_mic_device_name};
 use engine::{Engine, EngineEvent};
 use enrollment::{
-    Capture, enrollment_members, enrollment_path, enrollment_quality_failure,
-    friendly_input_warning, model_files_missing, resample_to_16k, start_capture,
-    start_enrollment_recording, start_parec_recording, write_wav16,
+    Capture, enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
+    enrollment_write_path, friendly_input_warning, model_files_missing, resample_to_16k,
+    start_capture, start_enrollment_recording, start_parec_recording, write_wav16,
 };
 use settings::{IsolationMode, Profile, Settings, private_config_dir};
 use testpanel::{Playback, TestCapture, TestPhase, start_playback};
@@ -44,6 +44,12 @@ struct SubmarineApp {
     /// Mode the running engine was started with — the settings dropdown can
     /// change afterwards, and deletion decisions must follow the engine.
     pub(crate) engine_mode: Option<IsolationMode>,
+    /// The enrollment file the running engine actually loaded at start.
+    /// Tracked because the effective enrollment path can change after
+    /// start (a device slot appearing or disappearing) — deletion-restart
+    /// decisions must compare against what the engine uses, not what it
+    /// would use if started now.
+    pub(crate) engine_enrollment_file: Option<PathBuf>,
     pub(crate) engine_log: Vec<String>,
     pub(crate) device_state: String,
     pub(crate) input_warnings: String,
@@ -57,6 +63,11 @@ struct SubmarineApp {
     pub(crate) devices: Vec<(String, String)>,
     pub(crate) enrollment_status: String,
     pub(crate) recorder: Option<Capture>,
+    /// Input device the active recording was started with. Captured at
+    /// recording start because the take belongs to that microphone even if
+    /// the user changes the picker mid-take — saving under the newly
+    /// selected device would file one mic's voiceprint in another's slot.
+    pub(crate) recording_device: Option<String>,
     pub(crate) meter_level: f32,
     pub(crate) restart_attempts: u32,
     pub(crate) next_restart_at: Option<std::time::Instant>,
@@ -120,6 +131,7 @@ impl SubmarineApp {
             settings: Settings::load(),
             engine: None,
             engine_mode: None,
+            engine_enrollment_file: None,
             engine_log: Vec::new(),
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
@@ -134,6 +146,7 @@ impl SubmarineApp {
                 "not enrolled — record at least 3 s of your voice".to_string()
             },
             recorder: None,
+            recording_device: None,
             meter_level: 0.0,
             restart_attempts: 0,
             next_restart_at: None,
@@ -293,8 +306,15 @@ impl SubmarineApp {
     /// to member slots; otherwise they (over)write the primary enrollment.
     /// Returns None when every group slot is occupied — no silent overwrites.
     fn next_enrollment_slot(&self) -> Option<PathBuf> {
-        if self.settings.mode != IsolationMode::Group || !enrollment_path().exists() {
-            return Some(enrollment_path());
+        // The recording's start-time device wins while it is set — the take
+        // belongs to the microphone that captured it, not whatever the
+        // picker says now. Cleared after the save completes.
+        let device = self
+            .recording_device
+            .as_deref()
+            .or(self.settings.input_device.as_deref());
+        if self.settings.mode != IsolationMode::Group || !enrollment_path_for(device).exists() {
+            return Some(enrollment_write_path(device));
         }
         let dir = private_config_dir();
         for index in 2..=8 {

@@ -5,8 +5,8 @@
 use crate::apply_autostart;
 use crate::devices_ui::{enumerate_output_devices, enumerate_selectable_inputs};
 use crate::enrollment::{
-    enrollment_members, enrollment_path, enrollment_quality_failure, friendly_input_warning,
-    resample_to_16k, start_capture, write_wav16,
+    enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
+    friendly_input_warning, resample_to_16k, start_capture, write_wav16,
 };
 use crate::settings::{IsolationMode, Profile};
 use crate::testpanel::start_playback;
@@ -340,7 +340,9 @@ impl eframe::App for crate::SubmarineApp {
                                                 .to_string();
                                         return;
                                     };
-                                    match write_wav16(&target, &samples) {
+                                    let saved = write_wav16(&target, &samples);
+                                    self.recording_device = None;
+                                    match saved {
                                         Ok(()) => format!(
                                             "enrolled ({seconds:.1}s) as {}",
                                             target
@@ -359,6 +361,7 @@ impl eframe::App for crate::SubmarineApp {
                             match start_capture(self.settings.input_device.as_deref())
                             {
                                 Ok(recorder) => {
+                                    self.recording_device = self.settings.input_device.clone();
                                     self.recorder = Some(recorder);
                                     self.enrollment_status =
                                         "recording… speak naturally".to_string();
@@ -421,7 +424,14 @@ impl eframe::App for crate::SubmarineApp {
                                 let in_use = match active_mode {
                                     IsolationMode::GroupNoFilter => false,
                                     IsolationMode::Group => true,
-                                    IsolationMode::Individual => path == enrollment_path(),
+                                    IsolationMode::Individual => {
+                                        // Compare against the voiceprint the engine
+                                        // actually loaded at start — not what it
+                                        // would load now — so deleting an unused
+                                        // fallback never cuts call audio, and
+                                        // deleting the active one always restarts.
+                                        Some(path.clone()) == self.engine_enrollment_file
+                                    }
                                 };
                                 if in_use && self.engine.is_some() {
                                     let resume_mode = active_mode;
@@ -438,7 +448,9 @@ impl eframe::App for crate::SubmarineApp {
                                     // into the auto-recovery retry loop.
                                     let can_restart = match resume_mode {
                                         IsolationMode::GroupNoFilter => true,
-                                        IsolationMode::Individual => enrollment_path().exists(),
+                                        IsolationMode::Individual => {
+                                            enrollment_path_for(self.settings.input_device.as_deref()).exists()
+                                        }
                                         IsolationMode::Group => !enrollment_members().is_empty(),
                                     };
                                     if can_restart {

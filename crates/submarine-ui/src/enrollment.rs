@@ -70,6 +70,66 @@ pub(crate) fn enrollment_path() -> PathBuf {
     dir
 }
 
+/// Filesystem-safe key for a capture device name. Device names carry
+/// spaces and punctuation (PulseAudio source names especially); the key
+/// keeps only alphanumerics so enrollment filenames stay portable.
+fn device_key(device: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let key: String = device
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
+        .take(40)
+        .collect();
+    // Distinct microphones can collapse to the same filtered prefix —
+    // "Mic (USB)" versus "Mic USB", or long names diverging only past the
+    // cutoff — so the key carries a short hash of the full original name.
+    // Without it the second enrollment silently overwrites the first and
+    // switching back loads the wrong voiceprint.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    device.hash(&mut hasher);
+    let suffix = hasher.finish() as u32;
+    let base = if key.is_empty() {
+        "unknown".to_string()
+    } else {
+        key
+    };
+    format!("{base}_{suffix:08x}")
+}
+
+/// Enrollment files are per-device: microphone identity changes the
+/// channel (Bluetooth narrowband versus wired full-band, different noise
+/// floors and frequency responses), so a voiceprint captured on one mic
+/// does not perfectly describe the same voice on another. The primary
+/// enrollment for the currently selected input device wins when present;
+/// the shared default enrollment.wav is the fallback so legacy setups and
+/// the no-explicit-device path keep working unchanged.
+pub(crate) fn enrollment_path_for(device: Option<&str>) -> PathBuf {
+    if let Some(name) = device {
+        if name != "default" && !name.is_empty() {
+            let dir = private_config_dir();
+            let slot = dir.join(format!("enrollment_dev_{}.wav", device_key(name)));
+            if slot.exists() {
+                return slot;
+            }
+        }
+    }
+    enrollment_path()
+}
+
+/// Where a new enrollment recording belongs: the device-specific slot when
+/// recording through an explicitly selected device, the shared default
+/// otherwise. Recording on a new mic never overwrites the enrollment made
+/// on another — switching back restores the better match automatically.
+pub(crate) fn enrollment_write_path(device: Option<&str>) -> PathBuf {
+    if let Some(name) = device {
+        if name != "default" && !name.is_empty() {
+            let dir = private_config_dir();
+            return dir.join(format!("enrollment_dev_{}.wav", device_key(name)));
+        }
+    }
+    enrollment_path()
+}
+
 /// The highest-energy `seconds`-long window of the take, mirroring what the
 /// engine's `fit_enrollment_sample` actually consumes: takes longer than
 /// three seconds are cropped to their loudest excerpt, so quality grading
@@ -437,16 +497,16 @@ pub(crate) fn start_parec_recording(source_name: &str) -> anyhow::Result<ParecRe
     })
 }
 
-pub(crate) fn enrollment_argument(mode: IsolationMode) -> PathBuf {
+pub(crate) fn enrollment_argument(mode: IsolationMode, device: Option<&str>) -> PathBuf {
     match mode {
-        IsolationMode::Individual => enrollment_path(),
+        IsolationMode::Individual => enrollment_path_for(device),
         IsolationMode::GroupNoFilter => PathBuf::from("passthrough"),
         IsolationMode::Group => {
             // Every member is conditional, the primary included: users can
             // delete their own enrollment while keeping the group, and a
             // missing file in this list aborts engine startup.
             let mut members = Vec::new();
-            let primary = enrollment_path();
+            let primary = enrollment_path_for(device);
             if primary.exists() {
                 members.push(primary);
             }

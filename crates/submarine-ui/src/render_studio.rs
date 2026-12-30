@@ -11,12 +11,14 @@ impl crate::SubmarineApp {
         if let Some(job) = &self.studio_job {
             if let Ok(result) = job.result_rx.try_recv() {
                 match result {
-                    Ok(path) => {
-                        self.studio_status = format!("saved {}", path.display());
-                        self.studio_output = Some(path);
+                    Ok((input, output)) => {
+                        self.studio_status = format!("saved {}", output.display());
+                        self.studio_input = Some(input);
+                        self.studio_output = Some(output);
                     }
                     Err(reason) => {
                         self.studio_status = reason;
+                        self.studio_input = None;
                         self.studio_output = None;
                     }
                 }
@@ -100,33 +102,50 @@ impl crate::SubmarineApp {
         // feature and hunting for the file in a media player.
         if let Some(path) = self.studio_output.clone() {
             if self.studio_job.is_none() {
-                let label = if self.studio_playing {
-                    "stop playback"
-                } else {
-                    "play cleaned recording"
-                };
-                if ui.button(label).clicked() {
-                    if self.studio_playing {
-                        self.playback = None;
-                        self.studio_playing = false;
-                    } else {
-                        match submarine_core::wav::read_wav(&path) {
-                            Ok(samples) => match crate::testpanel::start_playback(&samples, 16_000)
-                            {
-                                Ok(playback) => {
-                                    self.playback = Some(playback);
-                                    self.studio_playing = true;
+                // Before/after in one click each — hearing the noise die
+                // next to the original is the proof-of-value moment the
+                // competitors build their onboarding around.
+                let original_path = self.studio_input.clone();
+                ui.horizontal(|ui| {
+                    for (label_idle, source_original, source_path) in [
+                        ("play original", true, original_path.clone()),
+                        ("play cleaned recording", false, Some(path.clone())),
+                    ] {
+                        let active =
+                            self.studio_playing && self.studio_playing_original == source_original;
+                        let label = if active { "stop playback" } else { label_idle };
+                        if ui.button(label).clicked() {
+                            if self.studio_playing {
+                                self.playback = None;
+                                self.studio_playing = false;
+                                if active {
+                                    continue;
                                 }
-                                Err(error) => {
-                                    self.studio_status = format!("playback failed: {error}");
+                            }
+                            let loaded =
+                                source_path.and_then(|p| crate::studio::read_any_audio(&p).ok());
+                            match loaded {
+                                Some((samples, rate)) => {
+                                    match crate::testpanel::start_playback(&samples, rate) {
+                                        Ok(playback) => {
+                                            self.playback = Some(playback);
+                                            self.studio_playing = true;
+                                            self.studio_playing_original = source_original;
+                                        }
+                                        Err(error) => {
+                                            self.studio_status =
+                                                format!("playback failed: {error}");
+                                        }
+                                    }
                                 }
-                            },
-                            Err(error) => {
-                                self.studio_status = format!("read failed: {error}");
+                                None => {
+                                    self.studio_status =
+                                        "could not decode for playback".to_string();
+                                }
                             }
                         }
                     }
-                }
+                });
             }
         }
     }

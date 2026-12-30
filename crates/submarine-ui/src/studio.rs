@@ -22,7 +22,7 @@ use crate::enrollment::resample_linear;
 /// total is zero until the input file has been read and measured.
 pub(crate) struct StudioJob {
     pub(crate) progress: Arc<(AtomicUsize, AtomicUsize)>,
-    pub(crate) result_rx: Receiver<Result<PathBuf, String>>,
+    pub(crate) result_rx: Receiver<Result<(PathBuf, PathBuf), String>>,
 }
 
 /// Read any mono/stereo integer/float wav as mono f32 with its rate —
@@ -74,7 +74,7 @@ fn read_any_wav(path: &Path) -> Result<(Vec<f32>, usize)> {
 /// ogg, mp4 audio tracks) through symphonia — pure Rust, so no ffmpeg
 /// install is ever asked of the user. Real-world recordings are almost
 /// never wav; a studio that only accepts wav is a studio nobody uses.
-fn read_any_audio(path: &Path) -> Result<(Vec<f32>, usize)> {
+pub(crate) fn read_any_audio(path: &Path) -> Result<(Vec<f32>, usize)> {
     let is_wav = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -271,7 +271,7 @@ pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
     let (tx, rx) = std::sync::mpsc::channel();
     let progress_worker = progress.clone();
     std::thread::spawn(move || {
-        let result = (|| -> Result<PathBuf, String> {
+        let result = (|| -> Result<(PathBuf, PathBuf), String> {
             let picked = rfd::FileDialog::new()
                 .add_filter(
                     "audio",
@@ -281,6 +281,7 @@ pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
                 .pick_file()
                 .ok_or_else(no_file_chosen_message)?;
             process_file(&picked, &enrollment_paths, &progress_worker)
+                .map(|output| (picked.clone(), output))
                 .map_err(|error| format!("{error:#}"))
         })();
         let _ = tx.send(result);

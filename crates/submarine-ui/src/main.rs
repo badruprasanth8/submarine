@@ -70,8 +70,14 @@ struct SubmarineApp {
     pub(crate) studio_status: String,
     /// Path of the last successfully cleaned recording, for in-app playback.
     pub(crate) studio_output: Option<std::path::PathBuf>,
+    /// Path of the original recording the last studio job cleaned — the
+    /// other half of the before/after comparison.
+    pub(crate) studio_input: Option<std::path::PathBuf>,
     /// True while the cleaned recording is playing back.
     pub(crate) studio_playing: bool,
+    /// True when the playing studio audio is the ORIGINAL, false when it
+    /// is the cleaned output. Meaningless while studio_playing is false.
+    pub(crate) studio_playing_original: bool,
     pub(crate) strength_drag_dirty: bool,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
@@ -173,7 +179,9 @@ impl SubmarineApp {
             studio_job: None,
             studio_status: String::new(),
             studio_output: None,
+            studio_input: None,
             studio_playing: false,
+            studio_playing_original: false,
             strength_drag_dirty: false,
             engine_input_dbfs: None,
             engine_load_pct: None,

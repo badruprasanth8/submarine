@@ -85,15 +85,20 @@ impl InputQuality {
 
     /// Live voice-to-room ratio in dB: the 90th-percentile 50 ms window
     /// level minus the 10th-percentile noise floor, over the most recent
-    /// two minutes of input. This is the single dominant variable for
+    /// 45 seconds of input. This is the single dominant variable for
     /// whether extraction can work mid-call (docs/office-babble.md,
     /// fullband listening pass): the pipeline isolates voices only when
     /// the voice is louder than the room at the microphone. None until
     /// enough audio exists to judge.
     pub(crate) fn voice_to_room_db(&self) -> Option<f64> {
-        // Two minutes of 50 ms windows; below ~20 s the percentiles are
-        // noise rather than distribution.
-        let windows = self.recent_windows(2400);
+        // 45 seconds of 50 ms windows. Speech pauses recur every few
+        // seconds, so this is plenty for percentile stability — and the
+        // trailing length sets the reaction time when the room changes
+        // mid-call: measured on the validation rig, a two-minute window
+        // took 75-115 s to notice a sudden loud bed, too slow to act on;
+        // 45 s flushes in roughly half a minute. Below ~20 s the
+        // percentiles themselves are noise rather than distribution.
+        let windows = self.recent_windows(900);
         if windows.len() < 400 {
             return None;
         }

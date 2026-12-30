@@ -21,7 +21,15 @@ impl eframe::App for crate::SubmarineApp {
             .and_then(|state| state.lock().ok())
             .map(|state| state.available.load(Ordering::Acquire))
             .unwrap_or(false);
-        if !self.quitting && tray_present && ctx.input(|i| i.viewport().close_requested()) {
+        // Trayless platforms (Windows/macOS today) minimize instead of quit
+        // only while audio is flowing: closing mid-meeting must not kill the
+        // isolated audio, but a stopped engine gives no reason to keep the
+        // window alive — there close stays a normal quit.
+        let engine_flowing = self.engine.is_some();
+        if !self.quitting
+            && (tray_present || engine_flowing)
+            && ctx.input(|i| i.viewport().close_requested())
+        {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.window_visible = false;
             // Minimized works on both X11 and native Wayland; Visible(false)

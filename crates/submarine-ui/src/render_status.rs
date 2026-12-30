@@ -79,7 +79,7 @@ impl crate::SubmarineApp {
         if self.device_state.as_str() == "active" && !tray_present {
             ui.label(
                 egui::RichText::new(
-                    "keep this window open during meetings — closing it stops the engine",
+                    "closing the window minimizes it — stop the engine first to quit fully",
                 )
                 .small()
                 .color(egui::Color32::from_rgb(230, 180, 60)),

@@ -39,15 +39,20 @@ impl crate::SubmarineApp {
         });
         ui.add_space(4.0);
         // Progress dots: onboarding anxiety drops when the end is visible.
-        let dots: String = (0..5)
-            .map(|i| if i == step { "●" } else { "○" })
-            .collect::<Vec<_>>()
-            .join(" ");
-        ui.label(
-            egui::RichText::new(dots)
-                .color(egui::Color32::from_rgb(120, 160, 220))
-                .size(13.0),
-        );
+        // Drawn circles rather than text glyphs: egui's default font has no
+        // bullet glyphs and renders tofu boxes.
+        ui.horizontal(|ui| {
+            for i in 0..5 {
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(16.0, 12.0), egui::Sense::hover());
+                let color = if i == step {
+                    egui::Color32::from_rgb(120, 160, 220)
+                } else {
+                    egui::Color32::from_rgb(70, 70, 80)
+                };
+                ui.painter().circle_filled(rect.center(), 4.0, color);
+            }
+        });
         ui.add_space(12.0);
         match step {
             0 => {

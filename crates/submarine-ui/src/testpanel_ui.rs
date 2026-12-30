@@ -90,15 +90,17 @@ impl crate::SubmarineApp {
             TestPhase::Ready | TestPhase::PlayingOriginal | TestPhase::PlayingIsolated => {
                 ui.label("Listen to the difference:");
                 ui.horizontal(|ui| {
+                    // Plain text labels: the play/pause unicode glyphs are
+                    // absent from egui's default font and render as tofu.
                     let original_label = if self.test_phase == TestPhase::PlayingOriginal {
-                        "⏸ original mic"
+                        "stop original mic"
                     } else {
-                        "▶ original mic"
+                        "play original mic"
                     };
                     let isolated_label = if self.test_phase == TestPhase::PlayingIsolated {
-                        "⏸ what meetings hear"
+                        "stop what meetings hear"
                     } else {
-                        "▶ what meetings hear"
+                        "play what meetings hear"
                     };
                     if ui.button(original_label).clicked() {
                         self.play_test_side(true);

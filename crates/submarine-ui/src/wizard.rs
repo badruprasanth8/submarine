@@ -1,9 +1,8 @@
 //! First-run onboarding wizard rendering.
 
 use crate::enrollment::{
-    friendly_capture_error,
-    enrollment_members, enrollment_quality_failure, enrollment_write_path, loudest_window,
-    resample_to_16k, start_capture, write_wav16,
+    enrollment_members, enrollment_quality_failure, enrollment_write_path, friendly_capture_error,
+    loudest_window, resample_to_16k, start_capture, write_wav16,
 };
 use crate::settings::IsolationMode;
 use crate::testpanel::TestPhase;

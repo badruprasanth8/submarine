@@ -128,6 +128,7 @@ impl crate::SubmarineApp {
                     } else {
                         match start_capture(self.settings.input_device.as_deref()) {
                             Ok(recorder) => {
+                                self.recording_device = self.settings.input_device.clone();
                                 self.recorder = Some(recorder);
                                 self.enrollment_status = "recording… speak naturally".to_string();
                             }

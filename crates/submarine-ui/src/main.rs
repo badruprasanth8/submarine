@@ -57,6 +57,11 @@ struct SubmarineApp {
     pub(crate) devices: Vec<(String, String)>,
     pub(crate) enrollment_status: String,
     pub(crate) recorder: Option<Capture>,
+    /// Input device the active recording was started with. Captured at
+    /// recording start because the take belongs to that microphone even if
+    /// the user changes the picker mid-take — saving under the newly
+    /// selected device would file one mic's voiceprint in another's slot.
+    pub(crate) recording_device: Option<String>,
     pub(crate) meter_level: f32,
     pub(crate) restart_attempts: u32,
     pub(crate) next_restart_at: Option<std::time::Instant>,
@@ -134,6 +139,7 @@ impl SubmarineApp {
                 "not enrolled — record at least 3 s of your voice".to_string()
             },
             recorder: None,
+            recording_device: None,
             meter_level: 0.0,
             restart_attempts: 0,
             next_restart_at: None,
@@ -293,7 +299,13 @@ impl SubmarineApp {
     /// to member slots; otherwise they (over)write the primary enrollment.
     /// Returns None when every group slot is occupied — no silent overwrites.
     fn next_enrollment_slot(&self) -> Option<PathBuf> {
-        let device = self.settings.input_device.as_deref();
+        // The recording's start-time device wins while it is set — the take
+        // belongs to the microphone that captured it, not whatever the
+        // picker says now. Cleared after the save completes.
+        let device = self
+            .recording_device
+            .as_deref()
+            .or(self.settings.input_device.as_deref());
         if self.settings.mode != IsolationMode::Group || !enrollment_path_for(device).exists() {
             return Some(enrollment_write_path(device));
         }

@@ -16,14 +16,15 @@
 - Four card sections. Watch for: your profile, isolation mode (keep it on "Individual (only my voice)")
 - Click **Start engine** — status dot should go green "active" within a few seconds
 
-**3. The proof — test your isolation panel**
-- Click record, speak for a few seconds with normal noise around you
-- Play back "what others hear" vs the original — you should clearly hear the difference
-
-**4. The meeting path (needs admin once)**
+**3. The meeting path (needs admin once)**
 - Click **Install virtual microphone** when offered — approve the Windows admin prompt, click Install in the driver window
 - Back in Submarine: Refresh devices
 - In Zoom/Teams audio settings: choose **CABLE Output** as your microphone
+
+**4. The proof — test your isolation panel**
+- Needs the virtual microphone installed (step 3) — it records what actually reaches meeting apps
+- Click record, speak for a few seconds with normal noise around you
+- Play back "what others hear" vs the original — you should clearly hear the difference
 
 ## What closing does
 Closing the window now minimizes it (the engine keeps running). To quit fully: stop the engine first, then close.

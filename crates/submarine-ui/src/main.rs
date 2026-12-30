@@ -24,7 +24,9 @@ mod render_enrollment;
 mod render_main;
 mod render_sections;
 mod render_status;
+mod render_studio;
 mod settings;
+mod studio;
 mod testpanel;
 mod testpanel_ui;
 mod tray;
@@ -61,6 +63,15 @@ struct SubmarineApp {
     /// Set when a noisy enrollment was saved in the wizard — the warning
     /// renders on the hear-the-difference step so first-time users see it.
     pub(crate) enrollment_noise_warning: bool,
+    /// Studio file-cleaning job in flight, if any — progress atomics and
+    /// the result channel the update loop polls.
+    pub(crate) studio_job: Option<crate::studio::StudioJob>,
+    /// Last studio outcome shown under the card — output path or reason.
+    pub(crate) studio_status: String,
+    /// Path of the last successfully cleaned recording, for in-app playback.
+    pub(crate) studio_output: Option<std::path::PathBuf>,
+    /// True while the cleaned recording is playing back.
+    pub(crate) studio_playing: bool,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
@@ -158,6 +169,10 @@ impl SubmarineApp {
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
             enrollment_noise_warning: false,
+            studio_job: None,
+            studio_status: String::new(),
+            studio_output: None,
+            studio_playing: false,
             engine_input_dbfs: None,
             engine_load_pct: None,
             engine_output_dbfs: None,

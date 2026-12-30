@@ -83,10 +83,23 @@ impl Default for Settings {
 }
 
 pub(crate) fn private_config_dir() -> PathBuf {
-    let mut dir = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    dir.push(".config/submarine");
+    // Platform-correct per-user config root. $HOME does not exist on
+    // Windows by default, and falling back to "." there scatters
+    // enrollment biometric data into whatever directory the shortcut
+    // happened to start in — often unwritable, silently breaking saves.
+    let dir = if cfg!(target_os = "windows") {
+        std::env::var("APPDATA")
+            .map(|base| PathBuf::from(base).join("submarine"))
+            .unwrap_or_else(|_| PathBuf::from(".").join("submarine-config"))
+    } else if cfg!(target_os = "macos") {
+        std::env::var("HOME")
+            .map(|base| PathBuf::from(base).join("Library/Application Support/submarine"))
+            .unwrap_or_else(|_| PathBuf::from(".").join("submarine-config"))
+    } else {
+        std::env::var("HOME")
+            .map(|base| PathBuf::from(base).join(".config/submarine"))
+            .unwrap_or_else(|_| PathBuf::from(".").join(".config/submarine"))
+    };
     let _ = std::fs::create_dir_all(&dir);
     // Enrollment audio is biometric data: the directory must not be
     // traversable by other local users regardless of umask.

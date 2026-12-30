@@ -30,6 +30,11 @@ pub(crate) struct WorkerInput {
     pub(crate) enrich: submarine_core::enrich::EnrichmentChain,
     pub(crate) denoise: Option<submarine_core::denoise::SpectralNoiseSuppressor>,
     pub(crate) isolation_postfilter: Option<submarine_core::denoise::SpectralNoiseSuppressor>,
+    /// Voice-isolation strength 0.0..=1.0: the dial the whole niche
+    /// converged on (docs/market-analysis.md). Blends the isolated signal
+    /// with the spectrally denoised input — the endpoints are exactly the
+    /// product's two existing modes, denoise-only and full isolation.
+    pub(crate) strength: f32,
     pub(crate) already_lightest: bool,
     pub(crate) output_capacity: usize,
     pub(crate) bluetooth_detected: bool,
@@ -64,6 +69,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
         mut enrich,
         mut denoise,
         mut isolation_postfilter,
+        strength,
         already_lightest,
         output_capacity,
         bluetooth_detected,
@@ -102,6 +108,20 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     let mut queue_min = usize::MAX;
     let mut queue_max = 0usize;
     let mut input_quality = InputQuality::new();
+    // Blend state for the strength dial: both sides run through
+    // SpectralNoiseSuppressor instances with identical windows, so the
+    // streams carry the same reconstruction lag and stay mutually aligned;
+    // the FIFOs absorb per-frame emission jitter and drain pairwise, so
+    // the blend never depends on how either side chunks.
+    let mut dry_denoise = if strength < 0.999 {
+        Some(submarine_core::denoise::SpectralNoiseSuppressor::new(
+            SAMPLE_RATE as u32,
+        ))
+    } else {
+        None
+    };
+    let mut wet_fifo: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
+    let mut dry_fifo: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
     let mut stats_last = Instant::now();
     let mut stats_samples = 0u64;
     let mut stats_sumsq = 0.0f64;
@@ -210,6 +230,27 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                     if !filtered.is_empty() {
                         rendered = filtered;
                     }
+                }
+                if let Some(dry) = dry_denoise.as_mut() {
+                    // Strength dial: blend the isolated signal with the
+                    // spectrally denoised input. Both sides passed through
+                    // same-window suppressors, and the model's streaming
+                    // contract keeps output positions equal to input
+                    // positions, so the FIFO pairing is sample-aligned;
+                    // during prefill the wet side simply emits nothing yet
+                    // and the dry side waits in its queue.
+                    let mut dry_out = Vec::new();
+                    dry.process(&input_frame, &mut dry_out);
+                    dry_fifo.extend(dry_out);
+                    wet_fifo.extend(rendered.iter().copied());
+                    let n = wet_fifo.len().min(dry_fifo.len());
+                    let mut blended = Vec::with_capacity(n);
+                    for _ in 0..n {
+                        let w = wet_fifo.pop_front().unwrap_or(0.0);
+                        let d = dry_fifo.pop_front().unwrap_or(0.0);
+                        blended.push(strength * w + (1.0 - strength) * d);
+                    }
+                    rendered = blended;
                 }
             }
             rendered_output.clear();

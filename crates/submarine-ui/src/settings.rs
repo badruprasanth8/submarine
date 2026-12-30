@@ -56,6 +56,14 @@ pub(crate) struct Settings {
     /// load — otherwise an upgrade silently wipes the whole configuration.
     #[serde(default = "default_enrichment")]
     pub(crate) enrichment: bool,
+    /// Voice-isolation strength percentage (30..=100). 100 is full
+    /// voiceprint isolation; lower values blend in the spectrally
+    /// denoised input — the dial users mass-downgraded NVIDIA Broadcast
+    /// to keep (docs/market-analysis.md). Floor at 30 because below that
+    /// the isolated voice is barely present and the honest answer is the
+    /// no-filter mode instead.
+    #[serde(default = "default_strength")]
+    pub(crate) strength: u32,
     /// Whether the engine should be running. Persisted so a relaunch —
     /// above all the start-with-computer launch — restores the state the
     /// user left the app in instead of always booting silent.
@@ -63,7 +71,11 @@ pub(crate) struct Settings {
     pub(crate) engine_enabled: bool,
 }
 
-pub(crate) fn default_enrichment() -> bool {
+pub(crate) fn default_strength() -> u32 {
+    100
+}
+
+fn default_enrichment() -> bool {
     true
 }
 
@@ -76,6 +88,7 @@ impl Default for Settings {
             output_device: None,
             start_with_computer: false,
             minimize_to_tray: true,
+            strength: 100,
             enrichment: true,
             engine_enabled: false,
         }

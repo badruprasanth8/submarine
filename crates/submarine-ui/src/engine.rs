@@ -79,6 +79,10 @@ impl Engine {
             .arg(output_argument)
             .env("SUBMARINE_PROFILE", settings.profile.as_env())
             .env(
+                "SUBMARINE_STRENGTH",
+                format!("{:.2}", settings.strength as f32 / 100.0),
+            )
+            .env(
                 "SUBMARINE_ENRICH",
                 if settings.enrichment { "on" } else { "off" },
             )

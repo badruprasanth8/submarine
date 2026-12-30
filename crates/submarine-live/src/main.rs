@@ -112,6 +112,14 @@ fn main() -> Result<()> {
         .ok()
         .and_then(|value| PerformanceProfile::parse(&value))
         .unwrap_or(PerformanceProfile::Auto);
+    // Voice-isolation strength as a fraction; the UI slider is 30..=100
+    // percent. Values outside the range clamp rather than fail — a
+    // hand-set environment variable is a power-user path.
+    let strength: f32 = std::env::var("SUBMARINE_STRENGTH")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1.0f32)
+        .clamp(0.0f32, 1.0f32);
     let plan = resolve_profile_plan(&hardware, profile);
     println!("performance_profile={}", profile.as_str());
     let frame_ms: usize = std::env::var("FRAME_MS")
@@ -338,7 +346,10 @@ fn main() -> Result<()> {
     let worker_stop = stop.clone();
     let worker_input_dropped = input_dropped.clone();
     let worker_callback_stats = input_callback_stats.clone();
-    let gain = OutputGain::new();
+    // The boost exists to compensate isolation's level loss, so it scales
+    // with the strength dial: unity at the denoise-only end, the full 2x
+    // at full isolation.
+    let gain = OutputGain::with_gain(1.0 + strength);
     let enrich = submarine_core::enrich::EnrichmentChain::from_environment();
     // No-filter mode still owes noise removal: the x7 model cannot run
     // without enrollment, so passthrough audio goes through classical
@@ -382,6 +393,7 @@ fn main() -> Result<()> {
         enrich,
         denoise,
         isolation_postfilter,
+        strength,
         already_lightest,
         output_capacity,
         bluetooth_detected,

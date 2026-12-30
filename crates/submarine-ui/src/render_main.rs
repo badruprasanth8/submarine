@@ -704,10 +704,10 @@ impl crate::SubmarineApp {
             .small(),
         );
         for (app, path) in [
-            ("Zoom", "Settings → Audio → Microphone"),
-            ("Microsoft Teams", "Settings → Devices → Microphone"),
-            ("Google Meet", "Settings → Audio → Microphone"),
-            ("Discord", "Settings → Voice & Video → Input Device"),
+            ("Zoom", "Settings > Audio > Microphone"),
+            ("Microsoft Teams", "Settings > Devices > Microphone"),
+            ("Google Meet", "Settings > Audio > Microphone"),
+            ("Discord", "Settings > Voice & Video > Input Device"),
         ] {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(app).strong().small());

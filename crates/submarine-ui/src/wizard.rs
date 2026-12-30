@@ -158,6 +158,15 @@ impl crate::SubmarineApp {
                                     &samples,
                                 ) {
                                     Ok(()) => {
+                                        // Same save-time noise check as the
+                                        // main panel — first-time users enroll
+                                        // here, so missing it meant the primary
+                                        // audience never saw the warning.
+                                        self.enrollment_noise_warning =
+                                            crate::enrollment::enrollment_noise_floor_db(
+                                                &recorded,
+                                                source_rate,
+                                            ) > -40.0;
                                         self.wizard_step = Some(3);
                                         format!("enrolled ({seconds:.1}s)")
                                     }
@@ -189,6 +198,18 @@ impl crate::SubmarineApp {
                 }
             }
             3 => {
+                if self.enrollment_noise_warning {
+                    ui.label(
+                        egui::RichText::new(
+                            "your enrollment had constant background noise — \
+                             isolation will be weaker; re-record in a quieter \
+                             moment or with the mic closer when you can",
+                        )
+                        .small()
+                        .color(egui::Color32::from_rgb(230, 180, 60)),
+                    );
+                    ui.add_space(6.0);
+                }
                 ui.label(
                     "Optional but recommended: hear what the isolation \
                      actually does with your own voice and room.",

@@ -58,6 +58,9 @@ struct SubmarineApp {
     pub(crate) engine_log: Vec<String>,
     pub(crate) device_state: String,
     pub(crate) input_warnings: String,
+    /// Set when a noisy enrollment was saved in the wizard — the warning
+    /// renders on the hear-the-difference step so first-time users see it.
+    pub(crate) enrollment_noise_warning: bool,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
@@ -154,6 +157,7 @@ impl SubmarineApp {
             engine_log: Vec::new(),
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
+            enrollment_noise_warning: false,
             engine_input_dbfs: None,
             engine_load_pct: None,
             engine_output_dbfs: None,

@@ -71,6 +71,53 @@ dependency documented in docs/virtual-devices.md remains the fallback.
 - Windows native-app meetings on locked-down machines: unserved —
   honest gap, documented rather than papered over
 
+## Competitive intelligence: Krisp already walked this path — and turned back
+
+Researching how Krisp works on Windows (December 2026) surfaced the most
+important evidence for this decision: Krisp's desktop app is exactly the
+driver model described above — signed audio driver installed with admin,
+virtual Krisp Microphone/Speaker devices. No user-mode magic exists;
+Krisp users either install with admin themselves or enterprise IT pushes
+the MSI. Krisp does not solve the no-admin problem at all.
+
+**Krisp also built exactly the browser extension proposed here** — KrispX,
+launched 2020 using Chrome's audio filter mechanism after Discord's CTO
+hinted it existed — **and discontinued it in November 2020.** Their stated
+reasons: squeezing the DNN 30x to fit Chrome hurt quality, the extension
+covers only web apps while the desktop driver covers everything, users
+were confused about which to use, and Chrome's performance/compatibility
+ceiling sat below their bar.
+
+Why their calculus does not transfer to Submarine:
+
+- Krisp's users *can* install drivers — their market is enterprise where
+  IT deploys software. Our constraint is the opposite: target users
+  cannot get admin ever, so the desktop path is not a competitor to the
+  extension — it is simply unavailable. The extension competes with
+  nothing, not with a driver.
+- Our model is already small: 7.49M int8, built for CPU from the start.
+  Krisp had to shrink theirs 30x and lose quality; ours starts inside
+  the budget. The WASM feasibility measurement below puts inference at
+  roughly half of one modern core — tight but viable.
+- 2026 browsers are not 2020 browsers: WASM SIMD is universal, the Web
+  Audio API is stable, and AudioWorklet is the standard audio path.
+- The lesson Krisp teaches that DOES transfer: user confusion about
+  which product to use where. The extension must present as one product
+  with one behavior — "Submarine works in your browser meetings" — not
+  as a separate thing with separate enrollment and settings. Shared
+  enrollment files (the extension reads the same enrollment the desktop
+  app writes, where both exist) is a design requirement, not a nicety.
+
+## WASM feasibility — measured
+
+Benchmarked the production int8 chunk model through onnxruntime-web
+(Node WASM backend, same engine browsers use) on a shared-cloud vCPU:
+p50 35ms per inference run covering ~69ms of audio — a cost ratio of
+about 0.5x realtime, versus 0.19x native. Interpretation: viable on any
+modern office machine (half of one core), infeasible on 2012-class
+hardware — which rarely runs browser meetings anyway. Rerun on reference
+hardware before committing to the extension as the Windows v1.
+
 ## Validation requirements before building
 
 - WASM inference cost measurement: the int8 model through

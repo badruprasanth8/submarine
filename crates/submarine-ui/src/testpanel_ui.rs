@@ -1,9 +1,7 @@
 //! Test-your-isolation panel: capture, A/B playback, and rendering.
 
+use crate::capture::{Capture, start_capture, start_enrollment_recording, start_parec_recording};
 use crate::devices_ui::virtual_mic_device_name;
-use crate::enrollment::{
-    Capture, start_capture, start_enrollment_recording, start_parec_recording,
-};
 use crate::testpanel::{TestCapture, TestPhase, start_playback};
 use eframe::egui;
 

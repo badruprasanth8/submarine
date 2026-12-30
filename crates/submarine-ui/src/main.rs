@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
+mod capture;
 mod devices_ui;
 mod engine;
 mod engine_control;
@@ -25,12 +26,13 @@ mod tray;
 mod widgets;
 mod wizard;
 
+use capture::{Capture, start_capture, start_enrollment_recording, start_parec_recording};
 use devices_ui::{enumerate_output_devices, enumerate_selectable_inputs, virtual_mic_device_name};
 use engine::{Engine, EngineEvent};
 use enrollment::{
-    Capture, enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
+    enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
     enrollment_write_path, friendly_input_warning, model_files_missing, resample_to_16k,
-    start_capture, start_enrollment_recording, start_parec_recording, write_wav16,
+    write_wav16,
 };
 use settings::{IsolationMode, Profile, Settings, private_config_dir};
 use testpanel::{Playback, TestCapture, TestPhase, start_playback};

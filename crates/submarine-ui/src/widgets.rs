@@ -51,8 +51,8 @@ pub(crate) fn level_bar_tinted(
 pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::default()
         .fill(egui::Color32::from_gray(46))
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_gray(60)))
-        .rounding(egui::Rounding::same(8))
+        .stroke(egui::Stroke::new(1.0f32, egui::Color32::from_gray(60)))
+        .corner_radius(egui::CornerRadius::same(8))
         .inner_margin(egui::Margin::same(12))
         .show(ui, |ui| {
             // Cards size to their content by default, which makes sibling

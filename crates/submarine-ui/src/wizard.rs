@@ -2,10 +2,9 @@
 
 use crate::capture::start_capture;
 use crate::enrollment::{
-    enrollment_members, enrollment_quality_failure, enrollment_write_path, friendly_capture_error,
-    loudest_window, resample_to_16k, write_wav16,
+    enrollment_quality_failure, enrollment_write_path, friendly_capture_error, resample_to_16k,
+    write_wav16,
 };
-use crate::settings::IsolationMode;
 use crate::testpanel::TestPhase;
 use eframe::egui;
 

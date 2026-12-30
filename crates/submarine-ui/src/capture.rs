@@ -43,7 +43,7 @@ where
     T: cpal::SizedSample,
     f32: cpal::FromSample<T>,
 {
-    use cpal::{FromSample, Sample};
+    use cpal::Sample;
     let writer = samples.clone();
     let level_writer = level.clone();
     let clipped_writer = clipped_samples.clone();

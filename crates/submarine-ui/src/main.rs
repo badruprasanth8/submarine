@@ -5,9 +5,7 @@
 //! drives the `submarine-live` engine as a child process and parses its
 //! machine-readable output lines for status.
 
-use std::io::BufRead;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 
@@ -30,16 +28,14 @@ mod tray;
 mod widgets;
 mod wizard;
 
-use capture::{Capture, start_capture, start_enrollment_recording, start_parec_recording};
-use devices_ui::{enumerate_output_devices, enumerate_selectable_inputs, virtual_mic_device_name};
-use engine::{Engine, EngineEvent};
+use capture::Capture;
+use devices_ui::{enumerate_output_devices, enumerate_selectable_inputs};
+use engine::Engine;
 use enrollment::{
-    enrollment_members, enrollment_path, enrollment_path_for, enrollment_quality_failure,
-    enrollment_write_path, friendly_input_warning, model_files_missing, resample_to_16k,
-    write_wav16,
+    enrollment_path, enrollment_path_for, enrollment_write_path, model_files_missing,
 };
-use settings::{IsolationMode, Profile, Settings, private_config_dir};
-use testpanel::{Playback, TestCapture, TestPhase, start_playback};
+use settings::{IsolationMode, Settings, private_config_dir};
+use testpanel::{Playback, TestCapture, TestPhase};
 use widgets::level_bar;
 
 use tray::{TrayCommand, TrayState, spawn_tray};

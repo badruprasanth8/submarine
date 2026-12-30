@@ -32,23 +32,23 @@ These results are promising, not final product quality. Speech can still sound c
 
 ## Install (no admin required)
 
-Download the archive for your platform from a release (or CI artifact) and extract it anywhere you like — there is no installer, no driver, and no admin/root requirement on any platform:
+Download for your platform from the [latest release](https://github.com/badruprasanth8/submarine/releases/latest) — no admin/root rights required on any platform:
 
-| Platform | Archive | Notes |
+| Platform | Recommended download | What you get |
 |---|---|---|
-| Linux x64 | `submarine-linux-x64.tar.gz` | uses your user-session PulseAudio/PipeWire virtual microphone; built on the oldest LTS runner for glibc ≥ 2.35 compatibility |
-| Linux arm64 | `submarine-linux-arm64.tar.gz` | same as x64, for ARM machines |
-| Windows x64 | `submarine-windows-x64.zip` | virtual-mic backend still in validation — see issue #8 |
-| Windows arm64 | `submarine-windows-arm64.zip` | same as x64, for ARM machines |
-| macOS arm64 | `submarine-macos-arm64.tar.gz` | virtual-mic backend still in validation — see issue #9 |
+| Windows x64 | **`submarine-windows-x64-setup.exe`** | per-user installer — Start-menu entry, uninstaller in Windows Settings, zero elevation. (The plain `.zip` is still there if you prefer no installer.) |
+| macOS arm64 | **`submarine-macos-arm64.dmg`** | drag Submarine.app to Applications. Unsigned for now: first launch needs right-click → Open. |
+| Linux x64 | **`submarine-linux-x64.AppImage`** | one file — `chmod +x`, run. Uses your user-session PulseAudio/PipeWire virtual microphone. (`.tar.gz` also available.) |
+| Linux arm64 | `submarine-linux-arm64.tar.gz` | extract anywhere |
+| Windows arm64 | `submarine-windows-arm64.zip` | extract anywhere |
 
-The model weights are bundled inside the archive — extraction is the whole install.
+The model weights are bundled inside every download — installation is the whole setup. Platform minimums: Windows 10+, macOS 14+, glibc ≥ 2.35 Linux. Windows/macOS virtual-microphone backends are still in validation (issues #8/#9) — on those platforms the extension below is how you get into meetings today.
 
 ## Browser extension (no admin, ever — including locked-down Windows)
 
 For browser-based meetings (Zoom/Teams/Meet in Chrome or Edge) there is a
 second delivery path that needs **no admin rights on any platform, not even
-once**: the browser extension in `extension/`. It intercepts the meeting
+once**: the browser extension — download **`submarine-extension.zip`** from the release, extract, then in Chrome/Edge open `chrome://extensions`, enable Developer mode, and "Load unpacked" the folder. It intercepts the meeting
 page's microphone capture and runs the exact same isolation model in WASM —
 all processing on-device. Validated end-to-end in a real two-party Jitsi
 meeting: the remote listener hears the loud-office bed at ~1/9th of its real

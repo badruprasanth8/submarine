@@ -641,7 +641,7 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::QueueDrift;
+    use crate::drift::QueueDrift;
 
     #[test]
     fn drift_controller_tracks_realistic_clock_skew() {

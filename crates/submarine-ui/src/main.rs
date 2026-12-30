@@ -305,7 +305,7 @@ fn main() -> eframe::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::enrollment_quality_failure;
+    use crate::enrollment::enrollment_quality_failure;
 
     fn tone(seconds: f32, amplitude: f32, rate: usize) -> Vec<f32> {
         (0..(seconds * rate as f32) as usize)

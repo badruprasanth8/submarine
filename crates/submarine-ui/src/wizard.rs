@@ -108,9 +108,11 @@ impl crate::SubmarineApp {
             }
             2 => {
                 ui.label(
-                    "Record about 5 seconds of your natural speaking voice. \
-                     Submarine learns what you sound like — like face unlock, \
-                     but for your voice. The recording never leaves this device.",
+                    "Record your natural speaking voice — 5 seconds works, \
+                     15 seconds of reading a few sentences isolates measurably \
+                     better. Submarine learns what you sound like — like face \
+                     unlock, but for your voice. The recording never leaves \
+                     this device.",
                 );
                 ui.add_space(6.0);
                 // Measured in docs/office-babble.md: noise baked into the

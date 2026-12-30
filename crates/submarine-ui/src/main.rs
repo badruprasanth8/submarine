@@ -13,8 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
+mod autostart;
 mod capture;
 mod devices_ui;
+mod diagnostics;
 mod driver_install;
 mod engine;
 mod engine_control;
@@ -209,122 +211,6 @@ impl SubmarineApp {
     /// user command-line questions: versions, platform, settings, engine
     /// state and the recent engine log. Audio content is never included —
     /// device names and file presence only.
-    fn diagnostics_report(&self) -> String {
-        let mut report = String::new();
-        report.push_str(&format!("submarine-ui {}\n", env!("CARGO_PKG_VERSION")));
-        report.push_str(&format!(
-            "platform: {} {}\n",
-            std::env::consts::OS,
-            std::env::consts::ARCH
-        ));
-        report.push_str(&format!(
-            "engine: {} device_state={} restart_attempts={}\n",
-            if self.engine.is_some() {
-                "running"
-            } else {
-                "not running"
-            },
-            self.device_state,
-            self.restart_attempts
-        ));
-        // The running engine can lag the settings dropdown: the report must
-        // name the configuration the problem actually happened with, not
-        // only the pending one.
-        if let Some(mode) = self.engine_mode {
-            report.push_str(&format!("engine started with mode: {mode:?}\n"));
-        }
-        report.push_str(&format!(
-            "settings: profile={:?} mode={:?} enrichment={} start_with_computer={} engine_enabled={}\n",
-            self.settings.profile,
-            self.settings.mode,
-            self.settings.enrichment,
-            self.settings.start_with_computer,
-            self.settings.engine_enabled
-        ));
-        report.push_str(&format!(
-            "input device: {}\n",
-            self.settings
-                .input_device
-                .as_deref()
-                .unwrap_or("system default")
-        ));
-        if let Some(output) = &self.settings.output_device {
-            report.push_str(&format!("output device: {output}\n"));
-        }
-        report.push_str(&format!(
-            "input devices seen: {}\n",
-            if self.devices.is_empty() {
-                "none".to_string()
-            } else {
-                self.devices
-                    .iter()
-                    .map(|(label, _)| label.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            }
-        ));
-        // Windows remote-diagnosis needs both picker contents: an empty
-        // output list points at WASAPI enumeration failure just as an empty
-        // input list does, and the two have different root causes.
-        report.push_str(&format!(
-            "output devices seen: {}\n",
-            if self.output_devices.is_empty() {
-                "none".to_string()
-            } else {
-                self.output_devices.join(", ")
-            }
-        ));
-        // Per-device enrollment slots (#111) are the real enrollment state
-        // on machines where the user switches microphones — the legacy
-        // single-file check alone misreports them as unenrolled.
-        let slot_count = std::fs::read_dir(private_config_dir())
-            .map(|entries| {
-                entries
-                    .filter_map(|e| e.ok())
-                    .filter(|e| {
-                        e.file_name()
-                            .to_string_lossy()
-                            .starts_with("enrollment_dev_")
-                    })
-                    .count()
-            })
-            .unwrap_or(0);
-        report.push_str(format!("per-device enrollment slots: {slot_count}\n").as_str());
-        // Group mode keeps working on member recordings after the primary
-        // is deleted — count them or the report misreads a working setup as
-        // unenrolled. Model presence is re-checked live: users download the
-        // models with the app open, and the cached flag only refreshes at
-        // launch or manual engine start.
-        let member_count = (2..=8)
-            .filter(|index| {
-                private_config_dir()
-                    .join(format!("enrollment_{index}.wav"))
-                    .exists()
-            })
-            .count();
-        report.push_str(&format!(
-            "enrollment: {} (group members: {}) model files: {}\n",
-            if enrollment_path().exists() {
-                "present"
-            } else {
-                "missing"
-            },
-            member_count,
-            if model_files_missing() {
-                "missing"
-            } else {
-                "present"
-            }
-        ));
-        report.push_str(&format!("input warnings: {}\n", self.input_warnings));
-        report.push_str("recent engine log:\n");
-        for line in self.engine_log.iter().rev().take(60).rev() {
-            report.push_str("  ");
-            report.push_str(line);
-            report.push('\n');
-        }
-        report
-    }
 
     /// Live microphone level while enrolling: the user must see their voice
     /// move the bar before trusting that the enrollment captured anything.
@@ -376,108 +262,6 @@ impl SubmarineApp {
 }
 
 impl SubmarineApp {}
-
-/// freedesktop autostart: user-session only, no admin rights required.
-pub(crate) fn apply_autostart(enable: bool) {
-    if cfg!(target_os = "windows") {
-        apply_autostart_windows(enable);
-    } else if cfg!(target_os = "macos") {
-        apply_autostart_macos(enable);
-    } else {
-        apply_autostart_linux(enable);
-    }
-}
-
-/// Linux/XDG autostart: a .desktop entry in ~/.config/autostart.
-fn apply_autostart_linux(enable: bool) {
-    let mut dir = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    dir.push(".config/autostart");
-    let path = dir.join("submarine.desktop");
-    if enable {
-        let _ = std::fs::create_dir_all(&dir);
-        let exe = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "submarine-ui".to_string());
-        let entry = format!(
-            "[Desktop Entry]\nType=Application\nName=Submarine\nExec={exe}\nX-GNOME-Autostart-enabled=true\n"
-        );
-        let _ = std::fs::write(path, entry);
-    } else {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-/// Windows autostart is the per-user Run registry key — no admin needed.
-/// The previous implementation wrote the Linux .desktop file on every
-/// platform: a no-op on Windows that also littered a junk
-/// .config/autostart directory wherever the exe happened to run from.
-#[cfg(target_os = "windows")]
-fn apply_autostart_windows(enable: bool) {
-    let exe = std::env::current_exe()
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| "submarine-ui.exe".to_string());
-    if enable {
-        let _ = std::process::Command::new("reg")
-            .args([
-                "add",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "Submarine",
-                "/t",
-                "REG_SZ",
-                "/d",
-                &exe,
-                "/f",
-            ])
-            .output();
-    } else {
-        let _ = std::process::Command::new("reg")
-            .args([
-                "delete",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "Submarine",
-                "/f",
-            ])
-            .output();
-    }
-}
-
-#[cfg(not(target_os = "windows"))]
-fn apply_autostart_windows(_enable: bool) {}
-
-/// macOS autostart: a per-user LaunchAgent plist.
-#[cfg(target_os = "macos")]
-fn apply_autostart_macos(enable: bool) {
-    let mut dir = std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."));
-    dir.push("Library/LaunchAgents");
-    let path = dir.join("ai.submarine.autostart.plist");
-    if enable {
-        let _ = std::fs::create_dir_all(&dir);
-        let exe = std::env::current_exe()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| "submarine-ui".to_string());
-        let plist = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\"><dict>\n\
-             <key>Label</key><string>ai.submarine.autostart</string>\n\
-             <key>ProgramArguments</key><array><string>{exe}</string></array>\n\
-             <key>RunAtLoad</key><true/>\n\
-             </dict></plist>\n"
-        );
-        let _ = std::fs::write(path, plist);
-    } else {
-        let _ = std::fs::remove_file(path);
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn apply_autostart_macos(_enable: bool) {}
 
 /// Resolves the enrollment argument for the engine from the isolation mode:
 /// individual uses the single enrollment, group comma-joins every enrolled

@@ -2,7 +2,7 @@
 //! status header, profile and mode controls, device pickers, enrollment,
 //! test panel, and engine log each frame.
 
-use crate::apply_autostart;
+use crate::autostart::apply_autostart;
 use crate::capture::start_capture;
 use crate::devices_ui::{enumerate_output_devices, enumerate_selectable_inputs};
 use crate::enrollment::{

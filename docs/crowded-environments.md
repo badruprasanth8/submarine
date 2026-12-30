@@ -56,3 +56,36 @@ your pitch talking near your desk at your volume.
    information is independent of pitch and breaks the same-pitch wall
    physically rather than spectrally. Most laptops have dual-mic arrays;
    this is the most promising untapped lever.
+
+## Enrollment in noise — measured cost and the close-talk answer
+
+The loud-office user often has no quiet moment to enroll in. Measured
+December 2026 on the bench harness with the validation fixtures: enrollment
+recordings mixed with the office bed (noise −10 dB, babble −12 dB under the
+speech), then isolation quality compared across enrollment conditions.
+
+| enrollment | interferer suppression | target retention |
+|---|---|---|
+| clean | −35.7 dB | +6.5 dB |
+| noisy | −27.1 dB | +6.6 dB |
+| noisy, pre-cleaned by the spectral suppressor | −29.2 dB | +6.6 dB |
+
+Findings:
+
+1. **Noise in enrollment costs a measured 8.6 dB of interferer
+   suppression** — the voiceprint learns noise as part of the voice. The
+   app now warns at save time when the recording has no quiet moment
+   anywhere in it (noise-floor detection, −40 dBFS tenth-percentile
+   threshold validated against this exact fixture at −36.7 dB).
+2. **Denoise-first enrollment recovers only 2 of the 8.6 dB** — suppressor
+   artifacts still color the embedding. Measured and rejected as a product
+   feature: marginal benefit, real complexity.
+3. **The physically real answer is close-talk enrollment**: voice a few
+   centimeters from the microphone is far louder than room noise meters
+   away regardless of how loud the room is — inverse-square distance is
+   the one gain no office can defeat. The wizard and enrollment panel now
+   guide loud-room users to hold the mic close while recording.
+
+Reproduction: `crates/submarine-bench/examples/denoise_wav.rs` builds the
+spectral-cleaning tool; the mixture construction and measurement methodology
+are in the issue thread (#92).

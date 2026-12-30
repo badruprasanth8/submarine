@@ -286,6 +286,7 @@ impl crate::SubmarineApp {
             });
         if ui.button("Refresh devices").clicked() {
             self.devices = enumerate_selectable_inputs();
+            self.output_devices = enumerate_output_devices();
         }
 
         // Linux routes through the automatic user-session virtual
@@ -313,7 +314,7 @@ impl crate::SubmarineApp {
                         self.settings.output_device = None;
                         self.settings.save();
                     }
-                    for device in enumerate_output_devices() {
+                    for device in self.output_devices.clone() {
                         if ui
                             .selectable_label(
                                 self.settings.output_device.as_deref() == Some(device.as_str()),

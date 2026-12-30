@@ -51,6 +51,7 @@ impl crate::SubmarineApp {
                         } else {
                             let samples = resample_to_16k(&recorded, source_rate);
                                 let samples = crate::enrollment::select_voice_active_frames(&samples);
+                                let voice_seconds = samples.len() as f32 / 16_000.0;
                             let Some(target) = self.next_enrollment_slot() else {
                                 self.enrollment_status =
                                     "group full (8 members) — delete a member file first"
@@ -64,7 +65,7 @@ impl crate::SubmarineApp {
                                     let floor_db =
                                         enrollment_noise_floor_db(&recorded, source_rate);
                                     let base = format!(
-                                        "enrolled ({seconds:.1}s) as {}",
+                                        "enrolled {voice_seconds:.1}s of voice (from {seconds:.1}s) as {}",
                                         target
                                             .file_name()
                                             .map(|n| n.to_string_lossy().to_string())

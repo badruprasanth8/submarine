@@ -74,7 +74,7 @@ user space with no plugin at all ([TONO's writeup](https://tonoaudio.app/how-it-
 | Platform | Virtual mic mechanism | Admin needed | Status |
 |---|---|---|---|
 | Linux | PulseAudio/PipeWire user-session nodes | never | shipped, CI-validated |
-| Windows | virtual cable driver + user-mode writer | once, at driver install | designed, not built (#8) |
+| Windows | virtual cable driver + user-mode writer | once, at driver install | in-app one-click driver install + engine route shipped; end-to-end meeting validation pending real hardware (#8, #130) |
 | macOS | AudioServerPlugIn (user-space) | once, or never if per-user path confirmed | designed, not built (#9) |
 
 The no-admin-anywhere promise therefore holds fully only on Linux. On Windows

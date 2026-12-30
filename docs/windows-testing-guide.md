@@ -5,12 +5,17 @@
 
 ## The 10-minute test
 
+**0. The one thing that decides everything: mic distance**
+
+Measured fact that drives the whole product: isolation quality depends on how much louder your voice is than the room *at the microphone*. A cheap headset mic 3 cm from your mouth gives the pipeline an easy job; a laptop mic across the desk gives it an impossible one. **Use any wired/wireless headset and keep the boom near your mouth — this matters more than everything else combined.** The app measures this ratio live and will tell you ("the room is competing with your voice") if the mic is too far — during enrollment and mid-call both.
+
 **1. First launch — the wizard**
 - Should open automatically, centered on screen
 - Choose your microphone from the dropdown (your real mic should appear by name — if only "system default" shows, tell me)
 - Record enrollment: speak naturally for 15 seconds — read anything aloud
   - in a loud room: hold the mic close to your mouth
   - if you see a warning about noise in the recording, that's the new feature working — try a quieter moment or closer mic
+  - a RED warning about the room being nearly as loud as you means the mic is definitely too far — re-record closer rather than saving
 
 **2. The main panel**
 - Four card sections. Watch for: your profile, isolation mode (keep it on "Individual (only my voice)")

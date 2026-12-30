@@ -332,7 +332,17 @@ fn main() -> Result<()> {
     let (input_tx, input_rx) = rtrb::RingBuffer::<f32>::new((input_rate * 2) as usize);
     let output_capacity = (output_rate * 2) as usize;
     let (output_tx, output_rx) = rtrb::RingBuffer::<f32>::new(output_capacity);
+
     let prefill = output_rate as usize * prefill_ms / 1000;
+
+    // Listen-to-yourself monitor (SUBMARINE_MONITOR=1): tee the isolated
+    // output into the default output device so the user hears exactly what
+    // the meeting hears — the trust loop competitors train their users
+    // with. Guarded against monitoring into the virtual cable itself.
+    let (monitor_stream, monitor_tx) = match std::env::var("SUBMARINE_MONITOR").ok().as_deref() {
+        Some("1") => stream_io::build_monitor(&output_device, prefill),
+        _ => (None, None),
+    };
 
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -399,6 +409,7 @@ fn main() -> Result<()> {
         bluetooth_detected,
         input_rx,
         output_tx,
+        monitor: monitor_tx,
     };
     let worker = thread::spawn(move || worker::run_worker(worker_input));
 
@@ -465,6 +476,9 @@ fn main() -> Result<()> {
 
     input_stream.play()?;
     output_stream.play()?;
+    if let Some(stream) = &monitor_stream {
+        stream.play()?;
+    }
     println!("live_running seconds={seconds} frame_ms={frame_ms} prefill_ms={prefill_ms}");
     // Both streams are playing: tell the supervising UI the engine is
     // healthy. The final statistics line also contains device_state=active,

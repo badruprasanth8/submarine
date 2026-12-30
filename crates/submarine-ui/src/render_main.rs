@@ -272,6 +272,18 @@ impl crate::SubmarineApp {
         {
             self.settings.save();
         }
+        // The trust loop: hearing exactly what the meeting hears — live,
+        // not a recording — is what convinces first-time users the
+        // isolation is real. Engine-side setting, so it needs a restart.
+        if ui
+            .checkbox(&mut self.settings.monitor, "Hear yourself (headphones)")
+            .on_hover_text(
+                "plays your isolated voice into the default output, exactly as the meeting hears it — use headphones, not speakers",
+            )
+            .changed()
+        {
+            self.engine_setting_changed();
+        }
 
         ui.add_space(8.0);
         ui.separator();

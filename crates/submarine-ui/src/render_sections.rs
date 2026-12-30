@@ -1,0 +1,154 @@
+//! Setup-and-guidance render sections: output device routing, Windows
+//! driver onboarding, and the per-app meeting instructions. Methods here
+//! are `impl SubmarineApp` extensions split out of render_main.rs to keep
+//! files under the size norm — behavior is unchanged.
+
+use eframe::egui;
+
+impl crate::SubmarineApp {
+    /// Output device picker plus the Windows driver-onboarding block.
+    /// Linux never shows any of this: routing there is always the automatic
+    /// user-session virtual microphone.
+    pub(crate) fn render_output_section(&mut self, ui: &mut egui::Ui) {
+        // Linux routes through the automatic user-session virtual
+        // microphone; explicit output selection only makes sense on
+        // Windows/macOS, where cpal device names are not PulseAudio
+        // sink names and the engine's named-route lookup applies.
+        if cfg!(not(target_os = "linux")) {
+            ui.add_space(4.0);
+            ui.label("Output device");
+            let output_selected = self
+                .settings
+                .output_device
+                .clone()
+                .unwrap_or_else(|| "virtual microphone (auto)".to_string());
+            egui::ComboBox::from_id_salt("output_device")
+                .selected_text(output_selected)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(
+                            self.settings.output_device.is_none(),
+                            "virtual microphone (auto)",
+                        )
+                        .clicked()
+                    {
+                        self.settings.output_device = None;
+                        self.engine_setting_changed();
+                    }
+                    for device in self.output_devices.clone() {
+                        if ui
+                            .selectable_label(
+                                self.settings.output_device.as_deref() == Some(device.as_str()),
+                                &device,
+                            )
+                            .clicked()
+                        {
+                            self.settings.output_device = Some(device);
+                            self.engine_setting_changed();
+                        }
+                    }
+                });
+            ui.label(
+                "Pick your virtual cable's playback device (for example 'CABLE Input' on Windows)",
+            );
+
+            // Windows-only driver onboarding: no cable device means the
+            // virtual microphone does not exist yet, so Zoom/Teams cannot
+            // receive isolated audio at all. The one-click install is the
+            // user-approved flow: the app downloads the vendor installer
+            // and Windows shows a single UAC prompt.
+            // Cable appeared but nothing is selected yet — default onto it
+            // automatically. This is what closes the install→works loop the
+            // user asked for: they click install, approve UAC, and the next
+            // engine start routes isolated audio into the cable without them
+            // understanding what a playback endpoint is. An explicit later
+            // choice is never overridden (this only fires when unset).
+            if cfg!(target_os = "windows") && self.settings.output_device.is_none() {
+                if let Some(cable) = self
+                    .output_devices
+                    .iter()
+                    .find(|name| name.contains(crate::driver_install::CABLE_NAME_FRAGMENT))
+                    .cloned()
+                {
+                    self.settings.output_device = Some(cable);
+                    self.engine_setting_changed();
+                }
+            }
+            if cfg!(target_os = "windows")
+                && !crate::driver_install::cable_present(&self.output_devices)
+            {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "No virtual microphone found — Zoom/Teams cannot hear your isolated voice yet.",
+                    )
+                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                );
+                let installing = self.driver_install_rx.is_some();
+                let label = if installing {
+                    "downloading installer…"
+                } else {
+                    "Install virtual microphone (one-time, admin)"
+                };
+                if ui
+                    .add_enabled(!installing, egui::Button::new(label))
+                    .clicked()
+                {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.driver_install_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::driver_install::download_and_launch_installer());
+                    });
+                }
+                if !self.driver_install_msg.is_empty() {
+                    ui.label(egui::RichText::new(&self.driver_install_msg).small());
+                }
+            }
+        }
+    }
+
+    /// The "I installed it — now what?" answer: where to pick the virtual
+    /// microphone inside each meeting app. Shown only while the routing
+    /// half exists (Linux virtual mic ready, or Windows cable installed)
+    /// because earlier than that the instructions are noise.
+    pub(crate) fn render_meeting_guidance(&self, ui: &mut egui::Ui) {
+        let mic_name = if cfg!(target_os = "linux") {
+            // device.description of the remap-source — how PulseAudio and
+            // PipeWire apps actually list it in their microphone pickers.
+            Some("Submarine_Microphone")
+        } else if cfg!(target_os = "windows")
+            && crate::driver_install::cable_present(&self.output_devices)
+        {
+            Some("CABLE Output")
+        } else {
+            None
+        };
+        let Some(mic_name) = mic_name else {
+            return;
+        };
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(
+            egui::RichText::new("Use it in your meetings")
+                .strong()
+                .size(16.0),
+        );
+        ui.label(
+            egui::RichText::new(format!(
+                "In each app, open its audio settings and choose \"{mic_name}\" as the microphone:"
+            ))
+            .small(),
+        );
+        for (app, path) in [
+            ("Zoom", "Settings > Audio > Microphone"),
+            ("Microsoft Teams", "Settings > Devices > Microphone"),
+            ("Google Meet", "Settings > Audio > Microphone"),
+            ("Discord", "Settings > Voice & Video > Input Device"),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(app).strong().small());
+                ui.label(egui::RichText::new(path).small().weak());
+            });
+        }
+    }
+}

@@ -20,6 +20,7 @@ mod engine;
 mod engine_control;
 mod enrollment;
 mod render_main;
+mod render_sections;
 mod settings;
 mod testpanel;
 mod testpanel_ui;

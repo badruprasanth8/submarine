@@ -126,6 +126,18 @@ jobs:
           makensis /DVERSION="$version" ./windows-installer-root.nsi
           if (!(Test-Path "submarine-windows-x64-setup.exe")) { throw "NSIS did not produce the installer" }
 
+      - name: Build macOS app bundle and dmg
+        if: matrix.artifact == 'submarine-macos-arm64.tar.gz'
+        run: |
+          bash packaging/macos-bundle.sh submarine-package "${{ github.ref_name }}"
+          test -f submarine-macos-arm64.dmg
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.artifact == 'submarine-macos-arm64.tar.gz'
+        with:
+          name: submarine-macos-arm64.dmg
+          path: submarine-macos-arm64.dmg
+
       - uses: actions/upload-artifact@v4
         if: matrix.artifact == 'submarine-windows-x64.zip'
         with:

@@ -68,6 +68,15 @@ validation mixture (target voice + same-pitch interferer + office noise).
   failures — see the PR #115 measurement tables
 - Google Meet landing-page probe: hook installs, resources fetch, blob
   workers construct. In-meeting CSP still untested (needs an account)
+- weak-machine overload validated by clamping all of Chrome into a cgroup
+  at 30% of one core (CDP CPU throttling does NOT reach worker threads —
+  a dead end worth remembering): inference degraded 16 ms -> 192 ms p50
+  per 64 ms batch (3-4.5x over budget), underruns spliced raw audio so the
+  caller stayed audible throughout, and the sustained-overload stepdown
+  fired for real — clean passthrough after ~30 s of continuous starvation.
+  Tuning note: the flip is slower than the theoretical ~16 s because the
+  sliding-window ratio hovers near threshold once batches partially arrive;
+  acceptable for a prototype since the splice covers the gap meanwhile.
 
 ## Known prototype gaps (honest list, current)
 
@@ -78,9 +87,10 @@ validation mixture (target voice + same-pitch interferer + office noise).
   the .crx zip compresses to substantially less but this needs a diet
   before store distribution (q8_mlp chunk is 11 MB vs 15.8, wasm binary
   can shrink with SIMD-only build)
-- inference timing on 2012-class hardware unknown — the sustained-overload
-  stepdown bounds the failure mode (clean passthrough after ~8 s of
-  starvation) but real weak-hardware measurements are still needed
+- inference timing on actual 2012-class hardware still unknown — the
+  cgroup-clamp validation proves the degradation chain engages (splice,
+  then clean passthrough) but real-hardware timing remains an open
+  measurement
 - enrollment is per-browser, not yet shared with the desktop app's
   enrollment files automatically (the file picker accepts the desktop
   enrollment.wav as a manual bridge)

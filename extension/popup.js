@@ -49,6 +49,88 @@ fileInput.addEventListener('change', async () => {
   }
 });
 
+
+// In-popup enrollment recording: the file-picker flow forced users to
+// produce a 16 kHz wav by hand — the single worst UX gap in the prototype.
+// MediaRecorder captures webm/opus at the mic's native rate; decodeAudioData
+// decodes it and the same linear resampler as the file path converts to the
+// model's 16 kHz mono.
+const recordButton = document.getElementById('record');
+let activeRecorder = null;
+
+recordButton.addEventListener('click', async () => {
+  if (activeRecorder) {
+    activeRecorder.stop();
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    enrollInfo.textContent = 'microphone blocked — allow mic access for the extension';
+    enrollInfo.className = 'warn';
+    return;
+  }
+  const recorder = new MediaRecorder(stream);
+  activeRecorder = recorder;
+  const chunks = [];
+  recorder.ondataavailable = (e) => chunks.push(e.data);
+  recorder.onstop = async () => {
+    activeRecorder = null;
+    recordButton.textContent = 'Record';
+    stream.getTracks().forEach((t) => t.stop());
+    try {
+      const blob = new Blob(chunks, { type: recorder.mimeType });
+      const ctx = new OfflineAudioContext(1, 1, 16000);
+      const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+      const mono = decoded.getChannelData(0);
+      const samples = resampleTo16k(mono, decoded.sampleRate);
+      const usable = samples.subarray(0, 48000 * 5);
+      // quality gate lite: reject near-silent takes — noise-only enrollment
+      // teaches the model the room instead of the voice (docs/office-babble)
+      let sumsq = 0;
+      for (let i = 0; i < usable.length; i++) sumsq += usable[i] * usable[i];
+      const rms = Math.sqrt(sumsq / Math.max(1, usable.length));
+      if (usable.length < 48000 || rms < 0.005) {
+        enrollInfo.textContent = 'too quiet or too short — speak naturally for the full 5 seconds';
+        enrollInfo.className = 'warn';
+        return;
+      }
+      await chrome.storage.local.set({
+        submarineEnrollment: Array.from(usable),
+        submarineEnrollmentInfo: `recorded in browser — ${(usable.length / 16000).toFixed(1)} s`,
+      });
+      enrollInfo.textContent = `recorded in browser — ${(usable.length / 16000).toFixed(1)} s enrolled`;
+      enrollInfo.className = 'ok';
+      const tabs = await chrome.tabs.query({});
+      for (const tab of tabs) {
+        chrome.tabs.sendMessage(tab.id, { submarineControl: 'refresh' }).catch(() => {});
+      }
+    } catch (error) {
+      enrollInfo.textContent = 'recording failed: ' + error.message;
+      enrollInfo.className = 'warn';
+    }
+  };
+  recorder.start();
+  recordButton.textContent = 'Stop (5s)';
+  enrollInfo.textContent = 'recording… speak naturally, keep this popup open';
+  enrollInfo.className = '';
+  setTimeout(() => { if (activeRecorder === recorder) recorder.stop(); }, 5200);
+});
+
+function resampleTo16k(mono, rate) {
+  if (rate === 16000) return mono instanceof Float32Array ? mono : new Float32Array(mono);
+  const ratio = 16000 / rate;
+  const out = new Float32Array(Math.floor(mono.length * ratio));
+  for (let i = 0; i < out.length; i++) {
+    const pos = i / ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    out[i] = idx + 1 < mono.length ? mono[idx] * (1 - frac) + mono[idx + 1] * frac : mono[idx];
+  }
+  return out;
+}
+
 // Minimal PCM wav decoder — enough for the desktop app's enrollment files
 // (16-bit mono 16 kHz) and most exported wavs. Multi-channel is mixed down;
 // non-16 kHz files are linearly resampled (prototype-grade, documented).

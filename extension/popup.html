@@ -30,12 +30,15 @@
   </div>
   <div class="row">
     <span class="label">Voice enrollment</span>
-    <button id="pick">Choose file…</button>
+    <span>
+      <button id="record">Record</button>
+      <button id="pick" class="secondary">File…</button>
+    </span>
   </div>
   <input type="file" id="file" accept=".wav,audio/wav">
   <div id="enrollInfo">no enrollment loaded — isolation inactive</div>
   <div class="row" style="margin-top:12px">
-    <span class="label" style="font-size:11px;color:#8b929c">Use the enrollment.wav recorded in the Submarine desktop app, or any clean 3+ second recording of your voice at 16 kHz.</span>
+    <span class="label" style="font-size:11px;color:#8b929c">Record 5 s of your natural voice in a quiet moment, or use the enrollment.wav from the Submarine desktop app. Keep this popup open while recording.</span>
   </div>
   <div class="status" id="status"></div>
   <script src="popup.js"></script>

@@ -72,6 +72,7 @@ struct SubmarineApp {
     pub(crate) studio_output: Option<std::path::PathBuf>,
     /// True while the cleaned recording is playing back.
     pub(crate) studio_playing: bool,
+    pub(crate) strength_drag_dirty: bool,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
@@ -173,6 +174,7 @@ impl SubmarineApp {
             studio_status: String::new(),
             studio_output: None,
             studio_playing: false,
+            strength_drag_dirty: false,
             engine_input_dbfs: None,
             engine_load_pct: None,
             engine_output_dbfs: None,

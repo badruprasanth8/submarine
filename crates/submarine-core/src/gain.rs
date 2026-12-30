@@ -24,6 +24,15 @@ impl OutputGain {
         Self { gain: 2.0 }
     }
 
+    /// Explicit starting gain. The 2.0 default compensates the level loss
+    /// of full voiceprint isolation; the strength dial scales it down
+    /// toward unity as the blend approaches the unattenuated dry path —
+    /// otherwise denoise-only speech would sit inside the tanh limiter
+    /// knee permanently.
+    pub fn with_gain(gain: f32) -> Self {
+        Self { gain }
+    }
+
     /// Apply the boost in place with a tanh knee beyond 0.8 that asymptotes
     /// below full scale, so boosted speech cannot clip.
     pub fn apply(&mut self, frame: &mut [f32]) {

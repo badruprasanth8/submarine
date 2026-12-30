@@ -136,6 +136,30 @@ impl crate::SubmarineApp {
                     .color(egui::Color32::from_gray(160)),
             );
 
+            // Strength dial — the control NVIDIA users mass-downgraded to
+            // keep and Adobe paywalls (docs/market-analysis.md). The
+            // endpoints are the product's two modes: denoise-only blend at
+            // the floor, full voiceprint isolation at 100.
+            let mut strength = self.settings.strength;
+            let slider = ui.add(
+                egui::Slider::new(&mut strength, 30..=100)
+                    .text("isolation strength %")
+                    .suffix('%'),
+            );
+            if strength != self.settings.strength {
+                self.settings.strength = strength;
+                self.strength_drag_dirty = true;
+            }
+            // Applying means an engine restart — far too heavy for every
+            // drag tick, so only the release commits. The dirty flag must
+            // live outside the value comparison: the in-memory write above
+            // happens on every tick, so by the release frame the values
+            // are already equal and a nested check can never fire.
+            if self.strength_drag_dirty && (slider.drag_stopped() || slider.drag_released()) {
+                self.strength_drag_dirty = false;
+                self.engine_setting_changed();
+            }
+
             ui.add_space(4.0);
             ui.label(egui::RichText::new("Input device").strong().size(16.0));
             let selected = self

@@ -1,0 +1,37 @@
+# Windows testing guide
+
+## What to download
+`submarine-windows-x64-setup.exe` from the latest release — install it (no admin needed).
+
+## The 10-minute test
+
+**1. First launch — the wizard**
+- Should open automatically, centered on screen
+- Choose your microphone from the dropdown (your real mic should appear by name — if only "system default" shows, tell me)
+- Record enrollment: speak naturally for 15 seconds — read anything aloud
+  - in a loud room: hold the mic close to your mouth
+  - if you see a warning about noise in the recording, that's the new feature working — try a quieter moment or closer mic
+
+**2. The main panel**
+- Four card sections. Watch for: your profile, isolation mode (keep it on "Individual (only my voice)")
+- Click **Start engine** — status dot should go green "active" within a few seconds
+
+**3. The proof — test your isolation panel**
+- Click record, speak for a few seconds with normal noise around you
+- Play back "what others hear" vs the original — you should clearly hear the difference
+
+**4. The meeting path (needs admin once)**
+- Click **Install virtual microphone** when offered — approve the Windows admin prompt, click Install in the driver window
+- Back in Submarine: Refresh devices
+- In Zoom/Teams audio settings: choose **CABLE Output** as your microphone
+
+## What closing does
+Closing the window now minimizes it (the engine keeps running). To quit fully: stop the engine first, then close.
+
+## If anything is wrong
+Click **Copy diagnostics** (bottom of the main panel) and paste the text to me — it has everything needed to diagnose remotely. Also useful: which step number you were on, and roughly what you saw.
+
+## Known honest limits in this build
+- No system tray yet on Windows — the minimize-on-close above is the interim answer
+- Loud overlapping voices near you are reduced, not erased — physics of same-pitch speech
+- Bluetooth headsets work but with narrowband mic quality — a ceiling no software can lift

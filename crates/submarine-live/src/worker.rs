@@ -350,6 +350,9 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
             };
             let rms_dbfs = 20.0 * windowed_rms.max(1e-9).log10();
             println!("input_rms_dbfs={rms_dbfs:.1}");
+            if let Some(ratio) = input_quality.voice_to_room_db() {
+                println!("input_voice_to_room_db={ratio:.1}");
+            }
             // The load number the UI surfaces as a live indicator —
             // visible performance honesty in the style users know from
             // competing products, and the same signal the automatic

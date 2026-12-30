@@ -93,6 +93,11 @@ impl crate::SubmarineApp {
                     {
                         self.engine_load_pct = number.parse::<f32>().ok();
                     }
+                    if let Some(rest) = line.strip_prefix("input_voice_to_room_db=")
+                        && let Some(number) = rest.split_whitespace().next()
+                    {
+                        self.engine_voice_to_room_db = number.parse::<f32>().ok();
+                    }
                     if let Some(rest) = line.strip_prefix("output_rms_dbfs=")
                         && let Some(number) = rest.split_whitespace().next()
                     {

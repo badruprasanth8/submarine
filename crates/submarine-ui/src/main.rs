@@ -86,6 +86,11 @@ struct SubmarineApp {
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
+    /// Live voice-to-room ratio of the input feed in dB, computed inside
+    /// the engine over its rolling window-RMS distribution — the measured
+    /// dominant variable for whether extraction can work at all
+    /// (docs/office-babble.md). Surfaced as the mid-call proximity warning.
+    pub(crate) engine_voice_to_room_db: Option<f32>,
     pub(crate) engine_output_dbfs: Option<f32>,
     /// Smoothed processing load as a percent of the frame budget, live
     /// from the engine — the visible performance-honesty indicator.
@@ -189,6 +194,7 @@ impl SubmarineApp {
             studio_playing_original: false,
             strength_drag_dirty: false,
             engine_input_dbfs: None,
+            engine_voice_to_room_db: None,
             engine_load_pct: None,
             engine_output_dbfs: None,
             engine_output_meter_level: 0.0,

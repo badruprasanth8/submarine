@@ -58,9 +58,17 @@ impl eframe::App for crate::SubmarineApp {
                 if available > content_width + 24.0 {
                     ui.horizontal(|ui| {
                         ui.add_space((available - content_width) / 2.0);
-                        ui.allocate_ui(egui::vec2(content_width, ui.available_height()), |ui| {
-                            self.render_main_column(ui);
-                        });
+                        // allocate_ui would inherit the horizontal layout of
+                        // this centering row and smear every control into a
+                        // single inline row (E2E-verified defect); the column
+                        // layout must be forced back to vertical explicitly.
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(content_width, ui.available_height()),
+                            egui::Layout::top_down(egui::Align::Min),
+                            |ui| {
+                                self.render_main_column(ui);
+                            },
+                        );
                     });
                 } else {
                     self.render_main_column(ui);
@@ -79,7 +87,14 @@ impl crate::SubmarineApp {
         ui.add_space(8.0);
 
         ui.horizontal(|ui| {
-            let running = self.engine.is_some();
+            // "Running" for button purposes includes a pending restart:
+            // on a machine where the engine cannot start, each child lives
+            // ~0.2 s — shorter than the repaint interval — so keying Stop to
+            // the child's existence makes cancel unreachable exactly in the
+            // failure loop it is needed for (E2E-verified). stop_engine()
+            // already clears both the child and the restart timer.
+            let running =
+                self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
             let (button, fill) = if running {
                 ("Stop engine", egui::Color32::from_rgb(140, 42, 42))
             } else {

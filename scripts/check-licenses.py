@@ -33,6 +33,14 @@ ALLOWED = {
     "MIT OR Apache-2.0 OR Zlib",
     "MIT OR Zlib OR Apache-2.0",
     "Unicode-3.0",
+    # MPL-2.0 is weak copyleft at the file level: using unmodified MPL
+    # dependencies is permitted in any project, proprietary included;
+    # only edits to the MPL files themselves must be republished, and we
+    # vendor nothing. Reviewed 2026-12-30 for the symphonia audio-decode
+    # stack used by studio mode.
+    "MPL-2.0",
+    # encoding_rs: both permissive terms apply; no copyleft content.
+    "(Apache-2.0 OR MIT) AND BSD-3-Clause",
     "Zlib",
     "Zlib OR Apache-2.0 OR MIT",
 }

@@ -1,0 +1,161 @@
+//! Status header render section: title, engine start/stop and
+//! traffic-light state, the dual before/after meters, load indicator, and
+//! the missing-model warning. An `impl SubmarineApp` extension split out
+//! of render_main.rs — body moved unchanged, behavior identical.
+
+use crate::enrollment::friendly_input_warning;
+use crate::settings::IsolationMode;
+use crate::widgets::level_bar;
+use eframe::egui;
+
+impl crate::SubmarineApp {
+    pub(crate) fn render_status_header(&mut self, ui: &mut egui::Ui) {
+        ui.heading(egui::RichText::new("Submarine").size(26.0));
+        ui.label(
+            egui::RichText::new("Real-time voice isolation for calls").color(egui::Color32::GRAY),
+        );
+        ui.add_space(8.0);
+
+        ui.horizontal(|ui| {
+            // "Running" for button purposes includes a pending restart:
+            // on a machine where the engine cannot start, each child lives
+            // ~0.2 s — shorter than the repaint interval — so keying Stop to
+            // the child's existence makes cancel unreachable exactly in the
+            // failure loop it is needed for (E2E-verified). stop_engine()
+            // already clears both the child and the restart timer.
+            let running =
+                self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
+            let (button, fill) = if running {
+                ("Stop engine", egui::Color32::from_rgb(140, 42, 42))
+            } else {
+                ("Start engine", egui::Color32::from_rgb(36, 110, 56))
+            };
+            if ui
+                .add(
+                    egui::Button::new(button)
+                        .fill(fill)
+                        .min_size(egui::vec2(110.0, 30.0)),
+                )
+                .clicked()
+            {
+                if running {
+                    self.stop_engine();
+                } else {
+                    self.start_engine();
+                }
+            }
+            // Traffic-light status: green while audio is flowing,
+            // amber for transitional states, red for failure, gray
+            // when stopped — readable across the room mid-call.
+            let state = self.device_state.as_str();
+            let dot_color = if state == "active" {
+                egui::Color32::from_rgb(64, 200, 100)
+            } else if state.contains("failed") || state.contains("error") {
+                egui::Color32::from_rgb(220, 80, 70)
+            } else if state == "stopped" {
+                egui::Color32::GRAY
+            } else {
+                egui::Color32::from_rgb(230, 180, 60)
+            };
+            // Drawn circle rather than a unicode bullet: egui's
+            // default font has no ● glyph and renders tofu.
+            let (dot_rect, _) =
+                ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            ui.painter()
+                .circle_filled(dot_rect.center(), 6.0, dot_color);
+            ui.label(egui::RichText::new(state).strong());
+        });
+
+        // Live input level while the engine runs: the mid-call proof
+        // that the microphone is actually reaching the pipeline —
+        // a frozen bar at zero means a dead or wrong input long
+        // before anyone says "you are muted".
+        if self.engine.is_some() {
+            // Raw input in grey-blue, isolated output in green — the
+            // before/after contrast is the visible proof of cleaning the
+            // whole category's main screens are built around.
+            ui.horizontal(|ui| {
+                ui.label("Your mic");
+                // -60..0 dBFS spans digital silence to full scale.
+                let level = self
+                    .engine_input_dbfs
+                    .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+                    .unwrap_or(0.0);
+                crate::widgets::level_bar_tinted(
+                    ui,
+                    &mut self.engine_meter_level,
+                    level,
+                    egui::Color32::from_rgb(140, 150, 170),
+                );
+            });
+            // Output is the proof the pipeline is rendering, not just
+            // hearing: input can move while inference silently stalls.
+            ui.horizontal(|ui| {
+                ui.label("Submarine");
+                let level = self
+                    .engine_output_dbfs
+                    .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+                    .unwrap_or(0.0);
+                level_bar(ui, &mut self.engine_output_meter_level, level);
+            });
+            // Live processing load — visible performance honesty: when this
+            // approaches 100% the machine cannot keep up and audio glitches.
+            if let Some(load) = self.engine_load_pct {
+                let color = if load > 70.0 {
+                    egui::Color32::from_rgb(230, 180, 60)
+                } else {
+                    egui::Color32::from_rgb(140, 150, 170)
+                };
+                ui.label(
+                    egui::RichText::new(format!("Load {load:.0}%"))
+                        .small()
+                        .color(color),
+                )
+                .on_hover_text(
+                    "share of each audio frame's time budget spent processing — near 100% the machine cannot keep up; switch to a lighter profile",
+                );
+            }
+            // Stats arrive about once a second; the decay animation
+            // between updates needs its own repaint clock.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+
+            // Actionable warnings in plain language, right where the
+            // user is looking mid-call — the debug token form stays
+            // in the engine log for diagnosis.
+            if self.input_warnings != "none" {
+                for token in self.input_warnings.clone().split(',') {
+                    if let Some(message) = friendly_input_warning(token) {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("warning:")
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                            );
+                            // Sentences exceed the default window
+                            // width; wrap instead of clipping the
+                            // action the user needs to read.
+                            ui.add(egui::Label::new(message).wrap());
+                        });
+                    }
+                }
+            }
+        }
+
+        // Passthrough mode (group, no voice filter) never loads the
+        // model — warning there would be wrong while the microphone
+        // works fine.
+        if self.model_missing && self.settings.mode != IsolationMode::GroupNoFilter {
+            ui.add_space(6.0);
+            ui.colored_label(
+                egui::Color32::from_rgb(220, 80, 70),
+                egui::RichText::new(
+                    "Voice model not found — the engine cannot start. \
+                             Run scripts/download-models.sh in your checkout, \
+                             or use a release archive (models are bundled).",
+                )
+                .strong(),
+            );
+        }
+    }
+}

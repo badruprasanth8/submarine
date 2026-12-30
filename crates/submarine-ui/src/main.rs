@@ -22,6 +22,7 @@ mod enrollment;
 mod render_enrollment;
 mod render_main;
 mod render_sections;
+mod render_status;
 mod settings;
 mod testpanel;
 mod testpanel_ui;

@@ -35,3 +35,9 @@ Click **Copy diagnostics** (bottom of the main panel) and paste the text to me �
 - No system tray yet on Windows — the minimize-on-close above is the interim answer
 - Loud overlapping voices near you are reduced, not erased — physics of same-pitch speech
 - Bluetooth headsets work but with narrowband mic quality — a ceiling no software can lift
+
+## macOS notes (if you test there too)
+
+- Use `submarine-macos-arm64.dmg`; first launch needs right-click → Open
+- Enrollment, the test-your-isolation panel, and everything except meeting routing works
+- **Meeting apps cannot use it yet on macOS** — the virtual microphone doesn't exist there (issue #9). Test the isolation quality, not the meeting path

@@ -271,19 +271,54 @@ impl SubmarineApp {}
 /// individual uses the single enrollment, group comma-joins every enrolled
 /// member recording, group-no-filter uses the engine's passthrough mode.
 
+/// The egui context published on the first frame so the instance-raise
+/// thread can wake the event loop even while the window sits hidden.
+/// Set by the instance-guard accept thread when a second launch asks
+/// this instance to un-hide its window; consumed by the update loop.
+pub(crate) fn raise_flag() -> &'static std::sync::atomic::AtomicBool {
+    static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    &FLAG
+}
+
+pub(crate) fn raise_context() -> &'static std::sync::OnceLock<egui::Context> {
+    static CTX: std::sync::OnceLock<egui::Context> = std::sync::OnceLock::new();
+    &CTX
+}
+
 fn main() -> eframe::Result<()> {
     // Single-instance guard: a second engine would write to the same
     // virtual microphone feed and the streams would mix — and with
     // engine auto-restore, merely reopening the executable would spawn
     // one. A bound loopback port is the simplest cross-platform mutex:
     // the OS releases it on crash or exit, so there is no stale lockfile.
-    let _instance_lock = match std::net::TcpListener::bind("127.0.0.1:48271") {
-        Ok(listener) => listener,
+    // Single-instance guard: a second engine would write to the same
+    // virtual microphone feed and the streams would mix — and with
+    // engine auto-restore, merely reopening the executable would spawn
+    // one. A bound loopback port is the simplest cross-platform mutex:
+    // the OS releases it on crash or exit, so there is no stale lockfile.
+    // The port doubles as the raise channel: the second instance connects
+    // instead of binding, the first instance un-hides its window — vital
+    // on Windows/macOS where closing minimizes and there is no tray icon
+    // to bring the window back with.
+    match std::net::TcpListener::bind("127.0.0.1:48271") {
+        Ok(listener) => {
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    if stream.is_ok() {
+                        raise_flag().store(true, std::sync::atomic::Ordering::Relaxed);
+                        if let Some(ctx) = raise_context().get() {
+                            ctx.request_repaint();
+                        }
+                    }
+                }
+            });
+        }
         Err(_) => {
-            eprintln!("Submarine is already running — use the tray icon");
+            let _ = std::net::TcpStream::connect("127.0.0.1:48271");
+            eprintln!("Submarine is already running — the existing window has been raised");
             std::process::exit(0);
         }
-    };
+    }
     let (tray_tx, tray_rx) = mpsc::channel();
     let tray_parts = spawn_tray(tray_tx);
     let (tray_state, tray_handle) = match tray_parts {

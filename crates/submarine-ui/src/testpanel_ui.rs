@@ -54,7 +54,7 @@ impl crate::SubmarineApp {
         match self.test_phase {
             TestPhase::Idle => {
                 ui.label(
-                    "Record a few seconds of yourself speaking — ideally with                      office noise or other voices around — then hear the raw                      microphone against what meetings actually receive.",
+                    "Record a few seconds of yourself speaking — ideally with office noise or other voices around — then hear the raw microphone against what meetings actually receive.",
                 );
                 ui.add_space(4.0);
                 if ui.button("Start test").clicked() {
@@ -192,6 +192,19 @@ impl crate::SubmarineApp {
     }
 
     pub(crate) fn play_test_side(&mut self, original: bool) {
+        // Toggle: the button relabels to "stop" while its side plays, so
+        // clicking it again must actually stop — restarting the recording
+        // from the top is the exact opposite of what the label promises.
+        let playing_this_side = match self.test_phase {
+            TestPhase::PlayingOriginal => original,
+            TestPhase::PlayingIsolated => !original,
+            _ => false,
+        };
+        if playing_this_side {
+            self.playback = None;
+            self.test_phase = TestPhase::Ready;
+            return;
+        }
         self.playback = None;
         let pair = if original {
             self.test_raw.clone()

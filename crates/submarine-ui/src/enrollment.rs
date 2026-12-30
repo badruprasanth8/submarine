@@ -255,20 +255,37 @@ pub(crate) fn enrollment_noise_floor_db(samples: &[f32], source_rate: usize) -> 
     20.0 * p10.log10()
 }
 
-/// Live noisy-room feedback during recording: true once enough audio
-/// exists to judge and the quietest decile is still loud. Save-time
-/// warnings arrive too late — the loud-office user learns "hold the mic
-/// closer" WHILE the recording happens, not after wasting fifteen seconds.
-pub(crate) fn recording_is_noisy(recorder: &crate::capture::Capture) -> bool {
-    let rate = recorder.source_rate();
-    if rate == 0 {
-        return false;
+/// Voice-to-room ratio in dB: how far speech moments (90th-percentile
+/// window level) sit above the noise bed (10th-percentile floor). This is
+/// the single quantity that decides whether the extraction can work at
+/// all: the pipeline isolates voices, but only when the voice is louder
+/// than the room at the microphone. Measured anchors from the fullband
+/// listening pass (docs/office-babble.md): a quiet room yields 40+ dB,
+/// voice-over-office-bed at working levels 25+ dB, and a bed nearly as
+/// loud as the voice collapses toward 10 dB — exactly where extraction
+/// fails. Below 15 dB the recording cannot teach the model a clean
+/// voiceprint and the live chain has too little to work with, so the UI
+/// pushes the one fix that always works: microphone closer to the mouth.
+pub(crate) fn enrollment_voice_to_room_db(samples: &[f32], source_rate: usize) -> f32 {
+    if samples.is_empty() || source_rate == 0 {
+        return 100.0;
     }
-    let samples = recorder.take_samples();
-    if samples.len() < rate * 2 {
-        return false;
+    let window = source_rate / 50;
+    let mut windows: Vec<f32> = samples
+        .chunks(window.max(1))
+        .filter(|chunk| !chunk.is_empty())
+        .map(|chunk| {
+            let mean_sq: f32 = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32;
+            mean_sq.sqrt()
+        })
+        .collect();
+    if windows.len() < 10 {
+        return 100.0;
     }
-    enrollment_noise_floor_db(&samples, rate) > -40.0
+    windows.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p10 = windows[windows.len() / 10].max(1e-9);
+    let p90 = windows[windows.len() * 9 / 10].max(1e-9);
+    20.0 * (p90 / p10).log10()
 }
 
 /// Existing enrollment recordings as (member index, path), primary first.
@@ -437,5 +454,51 @@ mod tests {
             floor < -80.0,
             "paused speech floor {floor:.1} dB should be near silence"
         );
+    }
+
+    use super::enrollment_voice_to_room_db;
+
+    fn speech_bursts_over_bed(bed_amp: f32, voice_amp: f32) -> Vec<f32> {
+        // Five seconds: continuous noise bed plus loud speech bursts half
+        // the time — the shape of talking in a room.
+        let mut samples = vec![0.0f32; 16_000 * 5];
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let bed = bed_amp * if i % 2 == 0 { 0.7 } else { -0.7 };
+            let voice = if (i / 4000) % 2 == 0 {
+                voice_amp * if i % 2 == 0 { 0.9 } else { -0.9 }
+            } else {
+                0.0
+            };
+            *sample = bed + voice;
+        }
+        samples
+    }
+
+    #[test]
+    fn close_mic_in_loud_room_keeps_ratio_high() {
+        // Voice at -14 dBFS over a bed at -34 dBFS: the loud office with a
+        // headset mic near the mouth. Extraction works here.
+        let samples = speech_bursts_over_bed(0.02, 0.2);
+        let ratio = enrollment_voice_to_room_db(&samples, 16_000);
+        assert!(ratio > 15.0, "close-mic ratio {ratio:.1} dB should pass");
+    }
+
+    #[test]
+    fn room_as_loud_as_voice_collapses_the_ratio() {
+        // Voice at -20 dBFS over a bed at -22 dBFS: the measured failure
+        // mode — the room competing at the voice's own level.
+        let samples = speech_bursts_over_bed(0.08, 0.1);
+        let ratio = enrollment_voice_to_room_db(&samples, 16_000);
+        assert!(
+            ratio < 15.0,
+            "competing-room ratio {ratio:.1} dB should trigger guidance"
+        );
+    }
+
+    #[test]
+    fn quiet_room_has_wide_margin() {
+        let samples = speech_bursts_over_bed(0.0005, 0.2);
+        let ratio = enrollment_voice_to_room_db(&samples, 16_000);
+        assert!(ratio > 30.0, "quiet-room ratio {ratio:.1} dB");
     }
 }

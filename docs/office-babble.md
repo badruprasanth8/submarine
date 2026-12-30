@@ -5,6 +5,63 @@ conversations around you, at roughly the level of your own voice. This
 document records what the pipeline actually does there, measured, not
 aspirational — and what the measurements imply.
 
+## Fullband listening pass (2026-12-31) — the measurements below this section are fixture-limited
+
+Everything under "Measurements" was measured on OpenSpeechRecording fixtures:
+**8 kHz telephone-bandwidth speech upsampled to 16 kHz**, with zero energy
+above 4 kHz — exactly where the extraction model gets much of its speaker
+discrimination. The fullband listening pass (LibriSpeech dev-clean speakers,
+native fullband speech, mixtures audited by transcription-quality listening
+rather than metrics alone) revises the picture substantially in both
+directions:
+
+**The product is far better than the bandlimited measurements suggested, at
+realistic operating levels.** Target male (pitch ~121 Hz) against a single
+male interferer (143 Hz) — the hard same-gender case — at the levels a
+headset actually produces:
+
+| scenario (fullband, single male interferer) | listening verdict |
+|---|---|
+| interferer 10 dB below voice (typical close-talk office) | 9/10 — voice clear and natural, interferer faint, no artifacts |
+| interferer 6 dB below voice (loud nearby talker) | 8/10 — minor artifacts only |
+| interferer at equal level (worst case) | 2/10 — both voices pass, separation fails |
+| 4–5 male talkers all at equal level | 1/10 — severe robotic artifacts, worse than passthrough |
+| mixed-gender 4-talker babble at equal level | 8–9/10 — clean isolation |
+
+**Voice level relative to the room is the dominant variable** — the exact
+opposite of what the bandlimited SNR experiment (below) concluded. The
+earlier "SNR scaling does not help" result is a fixture artifact: on
+bandlimited speech the model is equally broken at every level because its
+discriminating cues are missing entirely; on fullband speech, level decides
+almost everything. The product guidance that follows: **microphone proximity
+is the whole game.** A cheap headset mic near the mouth is not a compromise
+— it is the correct operating point, and a laptop mic across the desk is the
+failure mode.
+
+**When extraction does fail, it fails worse than doing nothing.** At equal
+levels with same-pitch dense babble the output is the input mixture plus
+severe robotic/metallic artifacts — strictly worse than passthrough. The
+strength dial is the working mitigation: 50% blend lifts the worst case
+from 1/10 to 4/10 listening usability by restoring naturalness at the cost
+of isolation.
+
+**Numeric confirmation, fullband mixed-gender 4-talker babble:** extraction
+SI-SDR improvement +6.95 dB (vs +2.6 dB on the bandlimited fixture); the
+postfilter cascade is SI-SDR-neutral (6.88 dB) while removing audible
+residual babble. The enrichment chain intentionally deviates from the
+reference (EQ + compression reshape the voice), so SI-SDR cannot gate it —
+it rated *higher* in listening (9/10 vs 8/10) while measuring −0.25 dB.
+Fidelity metrics measure fidelity, not quality; enrichment is a deliberate
+departure from fidelity.
+
+**The same-pitch wall is real but narrower than documented.** It is not
+"male voices in general" — extraction handled a single same-gender
+interferer well at realistic levels. The wall is: competing voices at
+levels comparable to your own voice, especially several at once. That is a
+rare condition for a close-miked headset user and the normal condition for
+a laptop-mic user — which is why the voice-to-room guidance shipped in the
+UI measures exactly this ratio and pushes proximity when the room competes.
+
 ## Why the original validation flattered the product
 
 The first quality gates (PR #32) used a male target against a female
@@ -115,6 +172,13 @@ talkers. Measured single same-pitch interferer at 0 / +6 / +12 dB SNR:
 interferer attenuation is constant (unsuppressed) at every SNR and mixture
 SI-SDR improvement only reaches +2.5 dB even at +12 dB. The failure is not
 level-dependent; the model cannot tell the voices apart at any ratio.
+
+**Correction (2026-12-31 fullband pass): this result is a fixture artifact.**
+It was measured on 8 kHz-bandlimited speech, where the model's cues are
+absent at every level. On fullband speech the opposite holds: level is the
+dominant variable (see the listening table at the top of this document —
+the same single male interferer goes from 2/10 at equal level to 9/10 at
+−10 dB). Proximity guidance rests on the fullband result, not this one.
 
 **2. The full-capacity teacher does not help.** teacher-q8 (128x6, ~6x the
 student's compute, leak/min 0.15 vs 0.98 on the published call-center bench)

@@ -259,18 +259,39 @@ impl SubmarineApp {
                         .small()
                         .color(egui::Color32::from_rgb(230, 180, 60)),
                 );
-            } else if crate::enrollment::recording_is_noisy(recorder) {
-                // Measured cost of a noisy enrollment: 8.6 dB of isolation
-                // lost (docs/office-babble.md). Save-time warnings arrive
-                // after the user already invested the recording — live
-                // feedback is what changes behavior in the moment.
-                ui.label(
-                    egui::RichText::new(
-                        "noisy — hold the mic close to your mouth, distance beats office noise",
-                    )
-                    .small()
-                    .color(egui::Color32::from_rgb(230, 180, 60)),
-                );
+            } else {
+                let rate = recorder.source_rate();
+                let samples = recorder.take_samples();
+                if rate > 0 && samples.len() >= rate * 2 {
+                    if crate::enrollment::enrollment_voice_to_room_db(&samples, rate) < 15.0
+                        && samples.len() >= rate * 3
+                    {
+                        // The measured extraction failure mode (docs/
+                        // office-babble.md fullband listening pass): the
+                        // room bed nearly as loud as the voice. No
+                        // processing rescues this — only distance does.
+                        ui.label(
+                            egui::RichText::new(
+                                "the room is nearly as loud as you — bring the mic much closer to your mouth",
+                            )
+                            .small()
+                            .color(egui::Color32::from_rgb(230, 100, 80)),
+                        );
+                    } else if crate::enrollment::enrollment_noise_floor_db(&samples, rate) > -40.0 {
+                        // Measured cost of a noisy enrollment: 8.6 dB of
+                        // isolation lost (docs/office-babble.md). Save-time
+                        // warnings arrive after the user already invested
+                        // the recording — live feedback is what changes
+                        // behavior in the moment.
+                        ui.label(
+                            egui::RichText::new(
+                                "noisy — hold the mic close to your mouth, distance beats office noise",
+                            )
+                            .small()
+                            .color(egui::Color32::from_rgb(230, 180, 60)),
+                        );
+                    }
+                }
             }
         } else {
             self.meter_level = 0.0;

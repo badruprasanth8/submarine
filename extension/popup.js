@@ -18,6 +18,38 @@ enabledBox.addEventListener('change', () => {
   chrome.storage.local.set({ submarineEnabled: enabledBox.checked });
 });
 
+// Per-site toggle: meetings-only users should not pay the inference cost on
+// every page that ever asks for a microphone (voice recorders, audio tests,
+// anything). chrome-extension:// and chrome:// pages have no meaningful host
+// — the toggle disables itself there.
+const siteBox = document.getElementById('siteEnabled');
+const hostLabel = document.getElementById('host');
+let currentHost = null;
+(async () => {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.url) throw new Error('no active tab');
+    currentHost = new URL(tab.url).hostname;
+    if (!currentHost) throw new Error('no host');
+    hostLabel.textContent = currentHost;
+    const data = await chrome.storage.local.get(['submarineDisabledHosts']);
+    const disabled = data.submarineDisabledHosts || [];
+    siteBox.checked = !disabled.includes(currentHost);
+  } catch (error) {
+    siteBox.disabled = true;
+    hostLabel.textContent = 'this site';
+  }
+})();
+
+siteBox.addEventListener('change', async () => {
+  if (!currentHost) return;
+  const data = await chrome.storage.local.get(['submarineDisabledHosts']);
+  const disabled = new Set(data.submarineDisabledHosts || []);
+  if (siteBox.checked) disabled.delete(currentHost);
+  else disabled.add(currentHost);
+  await chrome.storage.local.set({ submarineDisabledHosts: Array.from(disabled) });
+});
+
 pickButton.addEventListener('click', () => fileInput.click());
 
 fileInput.addEventListener('change', async () => {

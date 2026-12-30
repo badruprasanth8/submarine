@@ -5,7 +5,8 @@
   "description": "Isolates your voice from background noise and other talkers in browser meetings. Runs entirely on-device; audio never leaves the machine.",
   "permissions": [
     "storage",
-    "offscreen"
+    "offscreen",
+    "activeTab"
   ],
   "host_permissions": [
     "<all_urls>"

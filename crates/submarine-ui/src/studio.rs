@@ -255,6 +255,17 @@ fn process_file(
 /// dialog is modal and blocks its caller, so it must not run on the UI
 /// thread; chaining it inside the same worker keeps the state machine
 /// trivially small.
+/// Minimal Linux desktops sometimes lack xdg-desktop-portal, in which
+/// case no dialog ever appears — say so instead of implying the user
+/// cancelled.
+fn no_file_chosen_message() -> String {
+    if cfg!(target_os = "linux") {
+        "no file chosen — if no dialog appeared, install xdg-desktop-portal".to_string()
+    } else {
+        "no file chosen".to_string()
+    }
+}
+
 pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
     let progress = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
     let (tx, rx) = std::sync::mpsc::channel();
@@ -268,7 +279,7 @@ pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
                 )
                 .set_title("Choose a recording to clean")
                 .pick_file()
-                .ok_or_else(|| "no file chosen".to_string())?;
+                .ok_or_else(no_file_chosen_message)?;
             process_file(&picked, &enrollment_paths, &progress_worker)
                 .map_err(|error| format!("{error:#}"))
         })();

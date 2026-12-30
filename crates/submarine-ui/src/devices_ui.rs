@@ -2,10 +2,20 @@
 
 use cpal::traits::{DeviceTrait, HostTrait};
 /// The virtual microphone as cpal names it, when the engine has created it.
+/// Linux names the PulseAudio remap-source with "clearvoice" in it; on
+/// Windows the meeting-facing endpoint is the cable's capture side,
+/// "CABLE Output" — the same device Zoom/Teams users are told to pick.
+/// Matching only the Linux name here made the test-your-isolation panel
+/// report "virtual microphone not found" on Windows forever.
 pub(crate) fn virtual_mic_device_name() -> Option<String> {
+    let fragment = if cfg!(target_os = "windows") {
+        "CABLE Output"
+    } else {
+        "clearvoice"
+    };
     enumerate_input_devices()
         .into_iter()
-        .find(|name| name.contains("clearvoice"))
+        .find(|name| name.contains(fragment))
 }
 
 pub(crate) fn enumerate_output_devices() -> Vec<String> {

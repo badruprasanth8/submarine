@@ -79,18 +79,38 @@ jobs:
       - name: Run live virtual-microphone validation
         run: |
           mkdir -p validation-artifacts
-          set +e
-          ./scripts/test-linux-live.sh \
-            validation-audio/target_enroll.wav \
-            validation-audio/input_mixture.wav \
-            10 2>&1 | tee validation-artifacts/live_stdout.log
-          status=${PIPESTATUS[0]}
-          set -e
-          for file in live_test.log live_capture.raw live_capture.wav; do
-            cp "$file" validation-artifacts/ 2>/dev/null || true
+          # The harness is system-level: it depends on the runner's PulseAudio
+          # daemon clocking, which degrades unpredictably under host contention
+          # (observed: output_dropped + massive stale_output_dropped with
+          # healthy inference timing — a clocking failure, not an engine
+          # failure). Retry once so host-level noise does not block every PR;
+          # a genuine engine regression fails both attempts identically.
+          status=1
+          for attempt in 1 2; do
+            set +e
+            ./scripts/test-linux-live.sh \
+              validation-audio/target_enroll.wav \
+              validation-audio/input_mixture.wav \
+              10 2>&1 | tee "validation-artifacts/live_stdout_attempt${attempt}.log"
+            status=${PIPESTATUS[0]}
+            set -e
+            cp "validation-artifacts/live_stdout_attempt${attempt}.log" validation-artifacts/live_stdout.log
+            for file in live_test.log live_capture.raw live_capture.wav; do
+              cp "$file" "validation-artifacts/attempt${attempt}_$file" 2>/dev/null || true
+              cp "$file" validation-artifacts/ 2>/dev/null || true
+            done
+            if ((status == 0)); then
+              echo "live validation passed on attempt $attempt"
+              break
+            fi
+            echo "live validation attempt $attempt failed with status $status"
+            if ((attempt == 1)); then
+              echo "retrying once — the failure signature is often host clocking noise"
+              sleep 2
+            fi
           done
           if ((status != 0)); then
-            echo "live validation harness failed with status $status" >&2
+            echo "live validation harness failed on both attempts" >&2
             exit "$status"
           fi
 

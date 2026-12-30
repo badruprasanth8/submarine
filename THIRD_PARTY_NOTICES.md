@@ -41,3 +41,12 @@ Rust crate licenses are checked by `scripts/check-licenses.py` in Linux CI. The 
 ## Hush AI boundary
 
 Hush AI is not a dependency of this repository. It may be studied as a technical reference, but substantial Hush AI code must not be copied into Submarine. Any future exception requires explicit review and license attribution.
+
+## Validation reference audio
+
+`validation-audio/reference/librispeech_6930-75918-0000.wav` and
+`validation-audio/reference/librispeech_6930-75918-0001.wav` are excerpts
+of the LibriSpeech ASR corpus (test-clean split), licensed CC BY 4.0
+(https://www.openslr.org/12). Attribution: LibriSpeech ASR corpus,
+Vassil Panayotov et al. Used solely as measurement inputs for the
+fricative-preservation quality gate; they are not shipped in the product.

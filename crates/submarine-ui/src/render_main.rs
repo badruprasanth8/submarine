@@ -10,6 +10,13 @@ use std::sync::atomic::Ordering;
 
 impl eframe::App for crate::SubmarineApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let _ = crate::raise_context().set(ctx.clone());
+        if crate::raise_flag().swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.window_visible = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+
         // Krisp-style close behavior: the window close button hides to the
         // tray instead of quitting — the engine keeps running and the tray
         // menu's Quit is the real exit. Without a tray watcher the close

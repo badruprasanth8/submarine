@@ -7,7 +7,6 @@ use crate::enrollment::model_files_missing;
 use crate::settings::{IsolationMode, Profile};
 use crate::tray::TrayCommand;
 use eframe::egui;
-use std::time::{Duration, Instant};
 
 impl crate::SubmarineApp {
     /// Settings that shape the engine command line — input device, profile,

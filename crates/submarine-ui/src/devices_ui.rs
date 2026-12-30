@@ -1,6 +1,5 @@
 //! Device enumeration for the pickers.
 
-use cpal::traits::{DeviceTrait, HostTrait};
 /// The virtual microphone as cpal names it, when the engine has created it.
 /// Linux names the PulseAudio remap-source with "clearvoice" in it; on
 /// Windows the meeting-facing endpoint is the cable's capture side,

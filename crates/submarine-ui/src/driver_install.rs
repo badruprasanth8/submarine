@@ -14,6 +14,7 @@ pub(crate) const CABLE_NAME_FRAGMENT: &str = "CABLE Input";
 
 /// Official vendor download. HTTPS, vendor-controlled. A hash pin is not
 /// possible: VB-Audio re-spins the zip in place without changing the URL.
+#[cfg(windows)]
 pub(crate) const VBCABLE_URL: &str =
     "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip";
 

@@ -18,6 +18,7 @@ mod diagnostics;
 mod driver_install;
 mod engine;
 mod engine_control;
+mod engine_events;
 mod enrollment;
 mod render_enrollment;
 mod render_main;

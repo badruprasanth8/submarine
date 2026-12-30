@@ -253,6 +253,11 @@ impl crate::SubmarineApp {
                     {
                         self.engine_input_dbfs = number.parse::<f32>().ok();
                     }
+                    if let Some(rest) = line.strip_prefix("load_pct=")
+                        && let Some(number) = rest.split_whitespace().next()
+                    {
+                        self.engine_load_pct = number.parse::<f32>().ok();
+                    }
                     if let Some(rest) = line.strip_prefix("output_rms_dbfs=")
                         && let Some(number) = rest.split_whitespace().next()
                     {

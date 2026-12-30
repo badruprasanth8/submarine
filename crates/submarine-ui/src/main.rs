@@ -60,6 +60,9 @@ struct SubmarineApp {
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
     pub(crate) engine_output_dbfs: Option<f32>,
+    /// Smoothed processing load as a percent of the frame budget, live
+    /// from the engine — the visible performance-honesty indicator.
+    pub(crate) engine_load_pct: Option<f32>,
     pub(crate) engine_output_meter_level: f32,
     /// Smoothed display value for the engine input meter.
     pub(crate) engine_meter_level: f32,
@@ -150,6 +153,7 @@ impl SubmarineApp {
             device_state: "stopped".to_string(),
             input_warnings: "none".to_string(),
             engine_input_dbfs: None,
+            engine_load_pct: None,
             engine_output_dbfs: None,
             engine_output_meter_level: 0.0,
             engine_meter_level: 0.0,

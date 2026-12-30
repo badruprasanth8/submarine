@@ -324,3 +324,38 @@ impl crate::SubmarineApp {
         }
     }
 }
+
+impl crate::SubmarineApp {
+    /// Driver install results arrive on a channel from the worker thread —
+    /// polled here so all UI state stays on the render thread. A successful
+    /// launch means Windows is showing the UAC prompt; the device list only
+    /// reflects the driver after the vendor installer finishes, so the
+    /// success path also re-enumerates devices once.
+    pub(crate) fn handle_driver_install(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.driver_install_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(_)) => {
+                self.driver_install_msg =
+                    "installer launched — approve the Windows admin prompt, then click Refresh devices"
+                        .to_string();
+                self.driver_install_rx = None;
+                self.output_devices = crate::devices_ui::enumerate_output_devices();
+            }
+            Ok(Err(e)) => {
+                self.driver_install_msg = format!("install failed — {e}");
+                self.driver_install_rx = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                // worker still downloading — keep repainting or the button
+                // state only updates on the next mouse movement
+                ctx.request_repaint_after(std::time::Duration::from_millis(300));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.driver_install_msg = "install failed — worker died".to_string();
+                self.driver_install_rx = None;
+            }
+        }
+    }
+}

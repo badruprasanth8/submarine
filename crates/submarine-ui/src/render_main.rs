@@ -200,6 +200,12 @@ impl crate::SubmarineApp {
             self.render_test_panel(ui);
         });
 
+        crate::widgets::card(ui, |ui| {
+            ui.label(egui::RichText::new("Studio").strong().size(16.0));
+            ui.add_space(4.0);
+            self.render_studio(ui);
+        });
+
         ui.add_space(8.0);
         ui.separator();
         if ui

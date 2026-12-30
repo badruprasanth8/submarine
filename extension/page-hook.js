@@ -88,6 +88,18 @@
 
       node.port.onmessage = (event) => {
         if (event.data.input) channel.port1.postMessage({ input: event.data.input }, [event.data.input.buffer]);
+        // Underruns mean the machine is falling behind realtime; surface the
+        // count so the degradation is visible rather than silent. The worklet
+        // already fails open to raw mic for the missing tail, so the caller
+        // stays audible — this is about the user knowing why quality dropped.
+        if (event.data.underruns) {
+          console.log('[submarine] output underruns:', event.data.underruns);
+          postStatus({ underruns: event.data.underruns });
+        }
+        if (event.data.passthrough) {
+          console.log('[submarine] sustained overload — stepped down to passthrough');
+          postStatus({ passthrough: true });
+        }
       };
       channel.port1.onmessage = (event) => {
         if (event.data.output) node.port.postMessage({ output: event.data.output }, [event.data.output.buffer]);

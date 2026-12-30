@@ -164,6 +164,36 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
 
+  package-extension:
+    # The browser extension is the zero-admin Windows/macOS path — shipped
+    # as a load-unpacked zip so users on locked-down machines can install
+    # it without anything but Chrome/Edge. Runs the same fetch script
+    # developers use, with the model weights supplied via MODEL_DIR.
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Fetch model weights
+        run: |
+          mkdir -p ext-models
+          base="https://huggingface.co/YamiSukkehirho/voxlock-distill/resolve/5fe7d0f22e05d0dea42c1283dcecd426d847d497/x7-longcall-fd64x4-h256/final"
+          for f in enroll_fp16.onnx chunk_int8.ort; do
+            curl -fL --retry 3 -o "ext-models/$f" "$base/$f"
+          done
+      - name: Assemble and zip extension
+        run: |
+          MODEL_DIR="$PWD/ext-models" bash extension/fetch-models.sh
+          test -f extension/chunk_int8.ort && test -f extension/ort.min.js
+          cd extension && zip -qr ../submarine-extension.zip . -x 'test/*' -x 'fetch-models.sh'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: submarine-extension.zip
+          path: submarine-extension.zip
+
   validate-archive:
     # Runs the packaged linux-x64 archive exactly as a user would: no
     # ORT_DYLIB_PATH, no MODEL_DIR, no checkout. This is the regression net
@@ -218,7 +248,7 @@ jobs:
     # Tag publishing waits on validation: an archive that cannot run must
     # never reach GitHub Releases, because users cannot tell it apart from
     # a good one until they are mid-call.
-    needs: [package, validate-archive]
+    needs: [package, package-extension, validate-archive]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

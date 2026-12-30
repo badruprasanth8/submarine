@@ -177,6 +177,15 @@ impl crate::SubmarineApp {
             match Engine::start(&start_settings) {
                 Ok(engine) => {
                     self.engine = Some(engine);
+                    // The recovery respawn must track its enrollment file
+                    // exactly like a manual start — otherwise deletion
+                    // decisions compare against a stale path and a deleted
+                    // voiceprint keeps filtering calls.
+                    self.engine_enrollment_file = if resume_mode == IsolationMode::Individual {
+                        Some(enrollment_path_for(start_settings.input_device.as_deref()))
+                    } else {
+                        None
+                    };
                     self.device_state = "restarting".to_string();
                     self.engine_log.push(format!(
                         "engine restarted automatically (attempt {})",

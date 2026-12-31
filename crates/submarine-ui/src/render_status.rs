@@ -26,7 +26,7 @@ impl crate::SubmarineApp {
             (
                 crate::widgets::HeroMode::Error,
                 "Attention",
-                "the engine hit a problem — see Settings",
+                "the engine hit a problem — see below",
             )
         } else if running {
             (
@@ -102,6 +102,26 @@ impl crate::SubmarineApp {
                 )
                 .small()
                 .color(crate::theme::amber()),
+            );
+        }
+
+        // Failure guidance in plain language, where the user actually
+        // looks — the hero says WHAT (attention) and this says HOW to fix
+        // it. The restart loop burying this in a log tab is how users end
+        // up stuck: platform-specific steps beat raw backend noise.
+        if self.device_state.starts_with("failed") {
+            ui.add_space(4.0);
+            let guidance = if cfg!(target_os = "windows") {
+                "Windows may be blocking the microphone. Open Settings → Privacy & security → Microphone, turn on both \"Microphone access\" and \"Let desktop apps access your microphone\", then press Start engine. If it still fails, check the input device in the Setup tab and copy diagnostics here."
+            } else if cfg!(target_os = "macos") {
+                "macOS may be blocking the microphone. Open System Settings → Privacy & Security → Microphone, enable Submarine, then press Start engine. If it still fails, check the input device in the Setup tab and copy diagnostics here."
+            } else {
+                "The engine could not start. Most often no working microphone was found: check the input device in the Setup tab, connect a microphone, then press Start engine. Copy diagnostics in Settings if it persists."
+            };
+            ui.label(
+                egui::RichText::new(guidance)
+                    .small()
+                    .color(crate::theme::red()),
             );
         }
 

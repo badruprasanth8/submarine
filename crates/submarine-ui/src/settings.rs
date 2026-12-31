@@ -107,7 +107,13 @@ impl Default for Settings {
             strength: 100,
             monitor: false,
             enrichment: true,
-            neural_cleanup: false,
+            // Default-on since the fidelity measurement: neural cleanup is
+            // not merely leak removal — it repairs voice naturalness by
+            // +3.7 dB voice-frame fidelity on the brutal-office fixture
+            // (6.5 -> 10.2 dB, docs/neural-cleanup.md). The cost is roughly
+            // doubled inference CPU; weak hardware still can opt out here,
+            // and the overload warning names this toggle as the lever.
+            neural_cleanup: true,
             dark_mode: false,
             engine_enabled: false,
         }

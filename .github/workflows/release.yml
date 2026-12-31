@@ -43,12 +43,11 @@ jobs:
             ort_lib: libonnxruntime.so
             ort_lib_versioned: libonnxruntime.so.1.32.0
             binary_suffix: ""
-          - os: windows-11-arm
-            artifact: submarine-windows-arm64.zip
-            ort_asset: onnxruntime-win-arm64-1.32.0.zip
-            ort_lib: onnxruntime.dll
-            ort_lib_versioned: onnxruntime.dll
-            binary_suffix: ".exe"
+    # windows-11-arm dropped 2026-12-31: tract-linalg 0.21.4 (pinned for the
+    # DeepFilterNet integration) cannot link its precompiled aarch64 assembly
+    # objects on Windows (LNK1181) — upstream limitation, and a failing matrix
+    # leg blocked publishing of every platform including x64. Revisit when
+    # libdf upgrades its tract/ndarray pair.
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

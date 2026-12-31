@@ -14,6 +14,8 @@ pub mod denoise;
 pub mod enrich;
 pub mod gain;
 pub mod hardware;
+#[cfg(feature = "neural-cleanup")]
+pub mod neural_cleanup;
 pub mod resample;
 pub mod runtime;
 pub mod voxlock;

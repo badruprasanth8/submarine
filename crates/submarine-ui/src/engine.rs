@@ -90,6 +90,10 @@ impl Engine {
                 "SUBMARINE_ENRICH",
                 if settings.enrichment { "on" } else { "off" },
             )
+            .env(
+                "SUBMARINE_NEURAL_CLEANUP",
+                if settings.neural_cleanup { "1" } else { "0" },
+            )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if !cfg!(target_os = "linux") {

@@ -68,6 +68,12 @@ pub(crate) struct Settings {
     /// meeting hears, live.
     #[serde(default)]
     pub(crate) monitor: bool,
+    /// Neural cleanup second stage (DeepFilterNet) after voiceprint
+    /// extraction — mops up residual background voices that extraction
+    /// leaves in loud multi-talker rooms. Costs roughly a fifth of a
+    /// core; off by default so weak hardware decides consciously.
+    #[serde(default)]
+    pub(crate) neural_cleanup: bool,
     /// Whether the engine should be running. Persisted so a relaunch —
     /// above all the start-with-computer launch — restores the state the
     /// user left the app in instead of always booting silent.
@@ -95,6 +101,7 @@ impl Default for Settings {
             strength: 100,
             monitor: false,
             enrichment: true,
+            neural_cleanup: false,
             engine_enabled: false,
         }
     }

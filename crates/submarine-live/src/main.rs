@@ -120,6 +120,9 @@ fn main() -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(1.0f32)
         .clamp(0.0f32, 1.0f32);
+    let neural_cleanup = std::env::var("SUBMARINE_NEURAL_CLEANUP")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("on"))
+        .unwrap_or(false);
     let plan = resolve_profile_plan(&hardware, profile);
     println!("performance_profile={}", profile.as_str());
     let frame_ms: usize = std::env::var("FRAME_MS")
@@ -404,6 +407,7 @@ fn main() -> Result<()> {
         denoise,
         isolation_postfilter,
         strength,
+        neural_cleanup,
         already_lightest,
         output_capacity,
         bluetooth_detected,

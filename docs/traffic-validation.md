@@ -85,3 +85,34 @@ Strategic conclusions:
 3. At realistic close-mic levels the shipping chain already achieves zero
    leak (8/10) — the chain investment targets the crowded-zone collapse,
    exactly where issue #92 lives.
+
+## Live chain integration measurements (2026-12-31)
+
+The chain is now integrated in the engine: extraction (16 kHz) → spectral
+postfilter → enrichment → output resample → **DeepFilterNet3-ll neural
+cleanup at 48 kHz** (optional, `SUBMARINE_NEURAL_CLEANUP=1`, UI toggle
+"Extra voice cleanup"). Verified end-to-end on the live PulseAudio rig
+with the loud-office fixtures, matched enrollment:
+
+| scenario | cleanup off | cleanup on |
+|---|---|---|
+| brutal office (room ≈ voice) | leak continuous throughout, voice 3/10 | **zero voice leak**, voice 3/10 |
+| realistic office (voice +8 dB over room) | leak throughout, voice 5/10 | leak reduced to a faint 4 s murmur, voice 5/10 |
+
+Key numbers:
+
+- **Added latency: 10 ms** (low-latency model variant: fft 20 ms, hop
+  10 ms, lookahead 2 frames minus windowing).
+- CPU: worker load 17% → ~31–37% of one frame budget on the 8-core
+  Xeon rig — roughly doubles pipeline cost. Off by default; the toggle
+  is the conscious choice for weak hardware.
+- The voice-quality cost measured offline (4–5/10 vs 5–6/10 in brutal
+  conditions) is the price of suppressing non-stationary leak that far;
+  in realistic conditions the quality is unchanged (5/10 both ways).
+- Live voice quality is lower than the offline chain measurements
+  (3–5/10 vs 5–8/10) because the rig feeds 48 kHz input through drift
+  correction (634 ppm observed); this is rig fidelity, not the feature.
+
+atten_lim is fixed at 30 dB in this integration — the zero-leak /
+artifact balance point measured offline. Making it user-facing is a
+follow-up.

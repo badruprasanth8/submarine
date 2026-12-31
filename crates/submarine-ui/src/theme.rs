@@ -122,7 +122,7 @@ pub(crate) fn apply(ctx: &egui::Context) {
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
     style.spacing.indent = 20.0;
-    style.spacing.window_margin = egui::Margin::same(16);
+    style.spacing.window_margin = egui::Margin::same(16.0);
 
     let dark = dark_mode();
     let mut visuals = if dark {
@@ -144,12 +144,12 @@ pub(crate) fn apply(ctx: &egui::Context) {
     };
     visuals.hyperlink_color = blue();
     visuals.selection.bg_fill = blue().linear_multiply(0.25);
-    visuals.selection.stroke = egui::Stroke::new(1.0, blue());
+    visuals.selection.stroke = egui::Stroke::new(1.0f32, blue());
 
     let radius = egui::CornerRadius::same(6);
     visuals.widgets.noninteractive.corner_radius = radius;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, text_primary());
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, border());
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0f32, border());
 
     visuals.widgets.inactive.corner_radius = radius;
     // Slider rails paint with bg_fill — NOT weak_bg_fill (egui slider.rs
@@ -163,14 +163,14 @@ pub(crate) fn apply(ctx: &egui::Context) {
     };
     visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(
-        1.0,
+        1.0f32,
         if dark {
             egui::Color32::from_rgb(70, 76, 96)
         } else {
             egui::Color32::from_rgb(178, 186, 199)
         },
     );
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, text_primary());
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
 
     visuals.widgets.hovered.corner_radius = radius;
     visuals.widgets.hovered.bg_fill = if dark {
@@ -183,8 +183,8 @@ pub(crate) fn apply(ctx: &egui::Context) {
     } else {
         egui::Color32::from_rgb(210, 218, 228)
     };
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, blue().linear_multiply(0.5));
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, text_primary());
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0f32, blue().linear_multiply(0.5));
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
 
     visuals.widgets.active.corner_radius = radius;
     visuals.widgets.active.bg_fill = if dark {
@@ -197,8 +197,8 @@ pub(crate) fn apply(ctx: &egui::Context) {
     } else {
         egui::Color32::from_rgb(198, 218, 244)
     };
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, blue());
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, text_primary());
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0f32, blue());
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
 
     style.visuals = visuals;
     ctx.set_style(style);

@@ -54,18 +54,6 @@ impl crate::SubmarineApp {
             .unwrap_or(0.0);
         crate::widgets::hero_ring(ui, mode, phase, intensity, title, subtitle);
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new("Submarine")
-                .font(egui::FontId::new(
-                    24.0,
-                    egui::FontFamily::Name("inter-semibold".into()),
-                ))
-                .color(crate::theme::text_primary()),
-        );
-        ui.label(crate::theme::secondary(
-            "Real-time voice isolation for calls",
-        ));
-        ui.add_space(8.0);
 
         ui.horizontal(|ui| {
             // "Running" for button purposes includes a pending restart:
@@ -95,26 +83,6 @@ impl crate::SubmarineApp {
                     self.start_engine();
                 }
             }
-            // Traffic-light status: green while audio is flowing,
-            // amber for transitional states, red for failure, gray
-            // when stopped — readable across the room mid-call.
-            let state = self.device_state.as_str();
-            let dot_color = if state == "active" {
-                crate::theme::green()
-            } else if state.contains("failed") || state.contains("error") {
-                crate::theme::red()
-            } else if state == "stopped" {
-                egui::Color32::GRAY
-            } else {
-                crate::theme::amber()
-            };
-            // Drawn circle rather than a unicode bullet: egui's
-            // default font has no ● glyph and renders tofu.
-            let (dot_rect, _) =
-                ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(dot_rect.center(), 6.0, dot_color);
-            ui.label(egui::RichText::new(state).strong());
         });
 
         // Trayless platforms (Windows and macOS today — ksni is Linux-only):

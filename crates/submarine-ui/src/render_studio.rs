@@ -116,7 +116,11 @@ impl crate::SubmarineApp {
                             .color(if hovering {
                                 crate::theme::blue()
                             } else {
-                                crate::theme::text_secondary()
+                                // Primary-text contrast for the action line —
+                                // secondary was the least readable text in the
+                                // app (validation nit); the format hint below
+                                // keeps the quiet tier.
+                                crate::theme::text_primary()
                             }),
                         );
                         ui.add_space(2.0);

@@ -315,6 +315,41 @@ impl crate::SubmarineApp {
                 let pick_copy = "Voice enrolled. Start the engine and select \
                      'Submarine_Microphone' as your mic in Zoom or Teams.";
                 ui.label(pick_copy);
+                // The driver seam: on Windows the pick-copy above names a
+                // device that does not exist until the cable driver is
+                // installed — offering the install right here, inside the
+                // wizard, is the difference between seamless and a dead end
+                // the user has to hunt through tabs to resolve.
+                #[cfg(target_os = "windows")]
+                if !crate::driver_install::cable_present(&self.output_devices) {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "one more step: Windows needs the virtual microphone driver (one-time, admin)",
+                        )
+                        .small()
+                        .color(crate::theme::amber()),
+                    );
+                    let installing = self.driver_install_rx.is_some();
+                    let label = if installing {
+                        "downloading installer…"
+                    } else {
+                        "Install virtual microphone"
+                    };
+                    if ui
+                        .add_enabled(!installing, egui::Button::new(label))
+                        .clicked()
+                    {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.driver_install_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::driver_install::download_and_launch_installer());
+                        });
+                    }
+                    if !self.driver_install_msg.is_empty() {
+                        ui.label(egui::RichText::new(&self.driver_install_msg).small());
+                    }
+                }
                 ui.add_space(16.0);
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;

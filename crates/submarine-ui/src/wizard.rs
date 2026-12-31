@@ -226,16 +226,27 @@ impl crate::SubmarineApp {
                                         // main panel — first-time users enroll
                                         // here, so missing it meant the primary
                                         // audience never saw the warning.
-                                        self.enrollment_noise_warning =
-                                            crate::enrollment::enrollment_noise_floor_db(
-                                                &recorded,
-                                                source_rate,
-                                            ) > -40.0;
-                                        self.enrollment_room_competes =
+                                        let floor_db = crate::enrollment::enrollment_noise_floor_db(
+                                            &recorded,
+                                            source_rate,
+                                        );
+                                        let ratio_db =
                                             crate::enrollment::enrollment_voice_to_room_db(
                                                 &recorded,
                                                 source_rate,
-                                            ) < 15.0;
+                                            );
+                                        self.enrollment_noise_warning = floor_db > -40.0;
+                                        self.enrollment_room_competes = ratio_db < 15.0;
+                                        crate::enrollment::write_quality_sidecar(
+                                            &enrollment_write_path(
+                                                self.settings.input_device.as_deref(),
+                                            ),
+                                            &crate::enrollment::EnrollmentQuality {
+                                                noise_floor_db: floor_db,
+                                                voice_to_room_db: ratio_db,
+                                                voice_seconds,
+                                            },
+                                        );
                                         self.wizard_step = Some(3);
                                         format!(
                                             "enrolled {voice_seconds:.1}s of voice (from {seconds:.1}s)"

@@ -607,3 +607,48 @@ mod tests {
         );
     }
 }
+
+/// Persisted quality metrics for an enrollment recording, written at save
+/// time. The saved wav is voice-selected frames only, so the honest
+/// noise measurements must be captured from the raw recording before
+/// selection — the sidecar is the only place they survive.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct EnrollmentQuality {
+    pub(crate) noise_floor_db: f32,
+    pub(crate) voice_to_room_db: f32,
+    pub(crate) voice_seconds: f32,
+}
+
+pub(crate) fn quality_sidecar_path(enrollment_path: &std::path::Path) -> std::path::PathBuf {
+    enrollment_path.with_extension("quality.json")
+}
+
+pub(crate) fn write_quality_sidecar(
+    enrollment_path: &std::path::Path,
+    quality: &EnrollmentQuality,
+) {
+    if let Ok(json) = serde_json::to_string(quality) {
+        let _ = std::fs::write(quality_sidecar_path(enrollment_path), json);
+    }
+}
+
+pub(crate) fn read_quality_sidecar(enrollment_path: &std::path::Path) -> Option<EnrollmentQuality> {
+    let text = std::fs::read_to_string(quality_sidecar_path(enrollment_path)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// The protection-score grammar: one word a non-technical user can act on.
+/// Thresholds are the measured ones — noise floor above -40 dB or a voice
+/// ratio under 15 dB is where interferer rejection measurably collapses
+/// (docs/office-babble.md); the fair band is the approach to it.
+pub(crate) fn quality_grade(quality: &EnrollmentQuality) -> &'static str {
+    let weak = quality.noise_floor_db > -40.0 || quality.voice_to_room_db < 15.0;
+    let fair = quality.noise_floor_db > -50.0 || quality.voice_to_room_db < 20.0;
+    if weak {
+        "weak"
+    } else if fair {
+        "fair"
+    } else {
+        "strong"
+    }
+}

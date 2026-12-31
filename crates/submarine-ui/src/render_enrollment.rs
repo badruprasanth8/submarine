@@ -51,7 +51,16 @@ impl crate::SubmarineApp {
             } else {
                 "Record enrollment"
             };
-            if ui.button(label).clicked() {
+            // The one primary action on this tab renders filled — the
+            // same hierarchy grammar as the wizard's primary buttons.
+            let button = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                .fill(if recording {
+                    crate::theme::red()
+                } else {
+                    crate::theme::blue()
+                })
+                .min_size(egui::vec2(130.0, 28.0));
+            if ui.add(button).clicked() {
                 if recording {
                     self.recorder_started_at = None;
                     if let Some(recorder) = self.recorder.take() {

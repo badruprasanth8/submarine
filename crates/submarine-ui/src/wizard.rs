@@ -28,6 +28,10 @@ impl crate::SubmarineApp {
     /// phones: one decision per screen.
     pub(crate) fn render_wizard_body(&mut self, ui: &mut egui::Ui) {
         let step = self.wizard_step.unwrap_or(0);
+        if step as i32 != self.wizard_last_step {
+            self.wizard_last_step = step as i32;
+            self.wizard_step_switched_at = std::time::Instant::now();
+        }
         ui.add_space(30.0);
         ui.heading(match step {
             0 => "Welcome to Submarine",
@@ -383,6 +387,18 @@ impl crate::SubmarineApp {
                     self.wizard_step = None;
                 }
             }
+        }
+        // Step transitions dissolve in, same grammar as the main-app tab
+        // fade — first contact should not feel like a different product.
+        let fade_t = self.wizard_step_switched_at.elapsed().as_secs_f32() / 0.18;
+        if fade_t < 1.0 {
+            let alpha = ((1.0 - crate::anim::ease_out_cubic(fade_t)) * 255.0) as u8;
+            if alpha > 4 {
+                let overlay = crate::theme::app_bg().gamma_multiply(alpha as f32 / 255.0);
+                ui.painter().rect_filled(ui.max_rect(), 0.0, overlay);
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
 }

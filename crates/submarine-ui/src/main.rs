@@ -126,6 +126,8 @@ struct SubmarineApp {
     pub(crate) recorder: Option<Capture>,
     pub(crate) enrollment_saved_at: Option<std::time::Instant>,
     pub(crate) studio_finished_at: Option<std::time::Instant>,
+    pub(crate) wizard_last_step: i32,
+    pub(crate) wizard_step_switched_at: std::time::Instant,
     pub(crate) room_competing_since: Option<std::time::Instant>,
     pub(crate) room_warned_at: Option<std::time::Instant>,
     /// Input device the active recording was started with. Captured at
@@ -224,6 +226,8 @@ impl SubmarineApp {
             recorder: None,
             enrollment_saved_at: None,
             studio_finished_at: None,
+            wizard_last_step: -1,
+            wizard_step_switched_at: std::time::Instant::now(),
             room_competing_since: None,
             room_warned_at: None,
             recording_device: None,

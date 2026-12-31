@@ -14,8 +14,6 @@ use std::path::PathBuf;
 
 impl crate::SubmarineApp {
     pub(crate) fn render_enrollment_section(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        ui.separator();
         ui.label(crate::theme::heading("Voice enrollment"));
         ui.label(
             egui::RichText::new(

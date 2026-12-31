@@ -26,7 +26,7 @@ pub(crate) const GREEN: egui::Color32 = egui::Color32::from_rgb(54, 162, 105);
 /// Alert red (#E0284A).
 pub(crate) const RED: egui::Color32 = egui::Color32::from_rgb(224, 40, 74);
 /// Warning amber.
-pub(crate) const AMBER: egui::Color32 = egui::Color32::from_rgb(240, 153, 44);
+pub(crate) const AMBER: egui::Color32 = egui::Color32::from_rgb(196, 118, 14);
 /// Neutral meter/input tint — the "before" in the before/after proof.
 pub(crate) const NEUTRAL_METER: egui::Color32 = egui::Color32::from_rgb(140, 148, 165);
 /// Empty meter track on light surfaces.
@@ -106,19 +106,20 @@ pub(crate) fn apply(ctx: &egui::Context) {
 
     visuals.widgets.inactive.corner_radius = radius;
     visuals.widgets.inactive.bg_fill = egui::Color32::WHITE;
-    visuals.widgets.inactive.weak_bg_fill = egui::Color32::WHITE;
-    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(223, 227, 234);
+    visuals.widgets.inactive.bg_stroke =
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(178, 186, 199));
     visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
 
     visuals.widgets.hovered.corner_radius = radius;
     visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(235, 243, 255);
-    visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(240, 244, 250);
+    visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(210, 218, 228);
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, BLUE.linear_multiply(0.5));
     visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
 
     visuals.widgets.active.corner_radius = radius;
     visuals.widgets.active.bg_fill = egui::Color32::from_rgb(214, 233, 255);
-    visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(226, 238, 252);
+    visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(198, 218, 244);
     visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, BLUE);
     visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
 

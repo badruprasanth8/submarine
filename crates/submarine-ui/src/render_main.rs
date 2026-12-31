@@ -326,13 +326,15 @@ impl crate::SubmarineApp {
             }
         });
         ui.label(crate::theme::secondary("Engine log"));
+        // One label for the whole log rather than a row per line: the
+        // per-line version painted clipped glyph fragments over the first
+        // row where the stuck-to-bottom scroll position cut through a
+        // line (E2E visual defect).
         egui::ScrollArea::vertical()
             .max_height(220.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for line in &self.engine_log {
-                    ui.monospace(line);
-                }
+                ui.monospace(self.engine_log.join("\n"));
             });
     }
 }
@@ -344,7 +346,7 @@ impl crate::SubmarineApp {
 /// single inline row (E2E-verified defect); the column layout must be
 /// forced back to vertical explicitly.
 fn render_centered_column(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let content_width = 520.0_f32;
+    let content_width = 640.0_f32;
     let available = ui.available_width();
     if available > content_width + 24.0 {
         ui.horizontal(|ui| {

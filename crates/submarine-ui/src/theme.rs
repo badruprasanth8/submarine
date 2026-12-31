@@ -143,7 +143,13 @@ pub(crate) fn apply(ctx: &egui::Context) {
         egui::Color32::from_rgb(240, 242, 246)
     };
     visuals.hyperlink_color = blue();
-    visuals.selection.bg_fill = blue().linear_multiply(0.25);
+    // egui 0.31 sliders do not paint any fill unless this is on — the
+    // "invisible fill" defect in both themes. The fill color comes from
+    // selection.bg_fill, which at 0.25 linear multiply was nearly
+    // invisible against the rail; 0.5 gamma keeps text selection
+    // readable while making the slider fill read as a proper fill.
+    visuals.slider_trailing_fill = true;
+    visuals.selection.bg_fill = blue().gamma_multiply(0.5);
     visuals.selection.stroke = egui::Stroke::new(1.0f32, blue());
 
     let radius = egui::CornerRadius::same(6);

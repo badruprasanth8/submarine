@@ -14,15 +14,13 @@ use std::path::PathBuf;
 
 impl crate::SubmarineApp {
     pub(crate) fn render_enrollment_section(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(egui::RichText::new("Voice enrollment").strong().size(16.0));
+        ui.label(crate::theme::heading("Voice enrollment"));
         ui.label(
             egui::RichText::new(
                 "best in a quiet moment — or hold the mic close to your mouth in a loud room",
             )
             .small()
-            .color(egui::Color32::from_rgb(230, 180, 60)),
+            .color(crate::theme::AMBER),
         );
         ui.horizontal(|ui| {
             let recording = self.recorder.is_some();

@@ -82,7 +82,7 @@ impl crate::SubmarineApp {
                     egui::RichText::new(
                         "No virtual microphone found — Zoom/Teams cannot hear your isolated voice yet.",
                     )
-                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                    .color(crate::theme::AMBER),
                 );
                 let installing = self.driver_install_rx.is_some();
                 let label = if installing {
@@ -140,16 +140,16 @@ impl crate::SubmarineApp {
         } else {
             None
         };
+        ui.label(crate::theme::heading("Use it in your meetings"));
+        ui.add_space(4.0);
         let Some(mic_name) = mic_name else {
+            // Windows before the driver install: the card would otherwise be
+            // empty — point at the fix instead.
+            ui.label(crate::theme::secondary(
+                "no virtual microphone yet — install it from the Setup tab, then choose it in your meeting apps",
+            ));
             return;
         };
-        ui.add_space(8.0);
-        ui.separator();
-        ui.label(
-            egui::RichText::new("Use it in your meetings")
-                .strong()
-                .size(16.0),
-        );
         ui.label(
             egui::RichText::new(format!(
                 "In each app, open its audio settings and choose \"{mic_name}\" as the microphone:"

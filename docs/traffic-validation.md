@@ -37,3 +37,21 @@ Fixture: real traffic recording via yt-dlp, content-verified; voice is
 LibriSpeech dev-clean speaker 1272 (CC BY 4.0). Method scripts in
 /tmp/traffic-test of the validating machine — not yet reproducible in CI;
 promoting this into the validation harness is the follow-up.
+
+## Office-clatter validation (same day, second experiment)
+
+Real laughter recording + LibriSpeech loud talkers behind the target voice:
+
+| element | suppression through extraction |
+|---|---|
+| different-pitch voice (female interferer, male target) | **29.4 dB — effectively deleted** |
+| laughter bursts | 14.6 dB — leaks faintly |
+| same-gender talker | 13.8 dB — audible but faint |
+| multiple simultaneous loud talkers | **4.6 dB — suppression collapses** |
+
+End-to-end listening verdicts: realistic loud office (voice 8 dB above the
+room, correct close-mic use) — **zero voices or laughter leak, 8/10**;
+brutal (room within 1.4 dB of the voice) — continuous leak, 5/10. The
+voice-to-room level at the microphone is confirmed as the dominant
+variable once again; the collapse case is simultaneous loud talkers, not
+any single interferer type.

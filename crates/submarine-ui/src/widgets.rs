@@ -44,6 +44,49 @@ pub(crate) fn level_bar_tinted(
     }
 }
 
+/// The completion payoff: a green ring snapping in with a checkmark,
+/// drawn for a brief moment after a meaningful success (enrollment
+/// saved). `t` is seconds since the moment — the animation is a pure
+/// function of it, so it cannot drift. Returns false when finished so
+/// the caller can drop the state.
+pub(crate) fn success_check(ui: &mut egui::Ui, t: f32) -> bool {
+    if t > 1.8 {
+        return false;
+    }
+    let diameter = 72.0f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::hover());
+    let center = rect.center();
+    // Snap-in: the ring scales from 80% with ease-out over the first
+    // 250ms, then holds; the whole glyph fades over the last 400ms.
+    let scale = 0.8 + 0.2 * crate::anim::ease_out_cubic((t / 0.25).min(1.0));
+    let fade = if t > 1.4 { 1.0 - (t - 1.4) / 0.4 } else { 1.0 };
+    let alpha = (fade * 255.0) as u8;
+    let radius = diameter / 2.0 * scale - 4.0;
+    let green = crate::theme::green().gamma_multiply(alpha as f32 / 255.0);
+    ui.painter()
+        .circle_stroke(center, radius, egui::Stroke::new(4.5, green));
+    // Checkmark strokes in over the middle half-second.
+    let draw_t = ((t - 0.25) / 0.5).clamp(0.0, 1.0);
+    if draw_t > 0.0 {
+        let r = radius * 0.52;
+        let p1 = center + egui::vec2(-r * 0.55, 0.0);
+        let p2 = center + egui::vec2(-r * 0.1, r * 0.45);
+        let p3 = center + egui::vec2(r * 0.65, -r * 0.5);
+        // Segment one finishes by draw_t 0.4, segment two sweeps the rest.
+        let first_end = (draw_t / 0.4).min(1.0);
+        let mid = p1 + (p2 - p1) * first_end;
+        let mut points = vec![p1, mid];
+        if draw_t > 0.4 {
+            let second = ((draw_t - 0.4) / 0.6).min(1.0);
+            points.push(p2);
+            points.push(p2 + (p3 - p2) * second);
+        }
+        ui.painter()
+            .add(egui::Shape::line(points, egui::Stroke::new(4.0, green)));
+    }
+    true
+}
+
 /// Circular progress for jobs: same scan-progress grammar as the hero and
 /// the enrollment recording ring — one shape language for "work happening"
 /// everywhere in the product. `center` is the small text inside the ring.

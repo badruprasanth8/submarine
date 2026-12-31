@@ -235,6 +235,7 @@ impl crate::SubmarineApp {
                                                 &recorded,
                                                 source_rate,
                                             );
+                                        self.enrollment_saved_at = Some(std::time::Instant::now());
                                         self.enrollment_noise_warning = floor_db > -40.0;
                                         self.enrollment_room_competes = ratio_db < 15.0;
                                         crate::enrollment::write_quality_sidecar(

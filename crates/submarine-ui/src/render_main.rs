@@ -74,6 +74,19 @@ impl eframe::App for crate::SubmarineApp {
 impl crate::SubmarineApp {
     fn render_main_column(&mut self, ui: &mut egui::Ui) {
         crate::widgets::tab_bar(ui, &mut self.active_tab);
+        if self.active_tab != self.last_tab {
+            self.last_tab = self.active_tab;
+            self.tab_switched_at = std::time::Instant::now();
+        }
+        // Motion is the product grammar now: keep repaints flowing while
+        // anything animates — the hero ring, transitions, live meters.
+        // When the engine is off and no transition is in flight the app
+        // falls back to egui's on-demand repainting and idles at zero.
+        let engine_on = self.engine.is_some() || self.next_restart_at.is_some();
+        let fade_elapsed = self.tab_switched_at.elapsed().as_secs_f32();
+        if engine_on || fade_elapsed < 0.2 {
+            crate::anim::keep_animating(ui.ctx());
+        }
         match self.active_tab {
             crate::widgets::Tab::Home => {
                 crate::widgets::card(ui, |ui| {
@@ -111,6 +124,18 @@ impl crate::SubmarineApp {
                 crate::widgets::card(ui, |ui| {
                     self.render_settings_card(ui);
                 });
+            }
+        }
+        // Tab content fade-in: a card-colored overlay that dissolves over
+        // ~180ms. Painting the fade over the finished content is far
+        // simpler than alpha-compositing egui's widget tree and reads
+        // identically — content appears to materialize.
+        let fade_t = self.tab_switched_at.elapsed().as_secs_f32() / 0.18;
+        if fade_t < 1.0 {
+            let alpha = ((1.0 - crate::anim::ease_out_cubic(fade_t)) * 255.0) as u8;
+            if alpha > 4 {
+                let overlay = crate::theme::APP_BG.gamma_multiply(alpha as f32 / 255.0);
+                ui.painter().rect_filled(ui.max_rect(), 0.0, overlay);
             }
         }
     }

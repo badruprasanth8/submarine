@@ -425,6 +425,22 @@ impl crate::SubmarineApp {
                     ui.label(egui::RichText::new(line).monospace().small().color(color));
                 }
             });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Submarine {}",
+                    option_env!("SUBMARINE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+                ))
+                .small()
+                .color(crate::theme::text_secondary()),
+            );
+            ui.label(
+                egui::RichText::new("— free and open source, no account, no telemetry")
+                    .small()
+                    .color(crate::theme::text_secondary()),
+            );
+        });
     }
 }
 

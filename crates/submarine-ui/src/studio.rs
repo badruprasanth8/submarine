@@ -267,19 +267,31 @@ fn no_file_chosen_message() -> String {
 }
 
 pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
+    start_studio_job_inner(None, enrollment_paths)
+}
+
+/// Drop-path entry: the file is already chosen, no dialog.
+pub(crate) fn start_studio_job_for(path: PathBuf, enrollment_paths: Vec<PathBuf>) -> StudioJob {
+    start_studio_job_inner(Some(path), enrollment_paths)
+}
+
+fn start_studio_job_inner(picked: Option<PathBuf>, enrollment_paths: Vec<PathBuf>) -> StudioJob {
     let progress = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
     let (tx, rx) = std::sync::mpsc::channel();
     let progress_worker = progress.clone();
     std::thread::spawn(move || {
         let result = (|| -> Result<(PathBuf, PathBuf), String> {
-            let picked = rfd::FileDialog::new()
-                .add_filter(
-                    "audio",
-                    &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "mp4"],
-                )
-                .set_title("Choose a recording to clean")
-                .pick_file()
-                .ok_or_else(no_file_chosen_message)?;
+            let picked = match picked {
+                Some(path) => path,
+                None => rfd::FileDialog::new()
+                    .add_filter(
+                        "audio",
+                        &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "mp4"],
+                    )
+                    .set_title("Choose a recording to clean")
+                    .pick_file()
+                    .ok_or_else(no_file_chosen_message)?,
+            };
             process_file(&picked, &enrollment_paths, &progress_worker)
                 .map(|output| (picked.clone(), output))
                 .map_err(|error| format!("{error:#}"))

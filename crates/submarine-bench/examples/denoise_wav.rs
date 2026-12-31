@@ -11,7 +11,9 @@ fn main() -> anyhow::Result<()> {
     let input = args.get(1).map(String::as_str).unwrap_or("in.wav");
     let output = args.get(2).map(String::as_str).unwrap_or("out.wav");
     let samples = read_wav(Path::new(input))?;
-    let mut suppressor = SpectralNoiseSuppressor::new(16_000);
+    let alpha: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(6.0);
+    let floor: f32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0.1);
+    let mut suppressor = SpectralNoiseSuppressor::tuned(16_000, alpha, floor);
     let mut cleaned = Vec::new();
     // Match the streaming frame size the live pipeline uses so the noise
     // estimate converges the same way it would in production.

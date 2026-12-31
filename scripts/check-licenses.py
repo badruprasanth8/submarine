@@ -24,6 +24,11 @@ ALLOWED = {
     "0BSD OR MIT OR Apache-2.0",
     "Apache-2.0 AND MIT",
     "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+    # Apache-2.0 WITH LLVM-exception is the same permissive license with an
+    # explicit binary-attribution exception, standard across the Rust
+    # compiler ecosystem; it imposes no copyleft. Reviewed 2026-12-31 for
+    # ar_archive_writer, pulled in by the DeepFilterNet/tract stack.
+    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause OR Apache-2.0 OR MIT",
     "BSD-3-Clause OR Apache-2.0",
     "BSL-1.0",

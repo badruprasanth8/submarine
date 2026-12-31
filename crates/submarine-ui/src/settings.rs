@@ -41,6 +41,7 @@ impl IsolationMode {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Settings {
     pub(crate) profile: Profile,
     pub(crate) mode: IsolationMode,
@@ -74,6 +75,11 @@ pub(crate) struct Settings {
     /// core; off by default so weak hardware decides consciously.
     #[serde(default)]
     pub(crate) neural_cleanup: bool,
+    /// Dark theme — the consumer-security-product default (Avira, NVIDIA)
+    /// and the look the glowing status grammar was designed for. Light
+    /// stays default for the meeting-app cohort the Zoom palette serves.
+    #[serde(default)]
+    pub(crate) dark_mode: bool,
     /// Whether the engine should be running. Persisted so a relaunch —
     /// above all the start-with-computer launch — restores the state the
     /// user left the app in instead of always booting silent.
@@ -102,6 +108,7 @@ impl Default for Settings {
             monitor: false,
             enrichment: true,
             neural_cleanup: false,
+            dark_mode: false,
             engine_enabled: false,
         }
     }

@@ -89,6 +89,9 @@ struct SubmarineApp {
     /// Animation clock epoch — all motion is a pure function of time
     /// since this instant, so animations never drift with frame rate.
     pub(crate) anim_epoch: std::time::Instant,
+    /// When the active enrollment recording started — drives the
+    /// circular progress ring toward the 15 s recommendation.
+    pub(crate) recorder_started_at: Option<std::time::Instant>,
     /// Tab switch tracking for the content fade-in transition.
     pub(crate) last_tab: crate::widgets::Tab,
     pub(crate) tab_switched_at: std::time::Instant,
@@ -173,10 +176,12 @@ impl SubmarineApp {
         tray_state: Option<Arc<Mutex<TrayState>>>,
         tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
     ) -> Self {
+        let initial_settings = Settings::load();
+        theme::set_dark_mode(initial_settings.dark_mode);
         theme::apply(&cc.egui_ctx);
 
         let mut app = Self {
-            settings: Settings::load(),
+            settings: initial_settings,
             engine: None,
             engine_mode: None,
             engine_enrollment_file: None,
@@ -194,6 +199,7 @@ impl SubmarineApp {
             strength_drag_dirty: false,
             active_tab: crate::widgets::Tab::Home,
             anim_epoch: std::time::Instant::now(),
+            recorder_started_at: None,
             last_tab: crate::widgets::Tab::Home,
             tab_switched_at: std::time::Instant::now(),
             engine_input_dbfs: None,
@@ -397,10 +403,25 @@ fn main() -> eframe::Result<()> {
         Some((state, handle)) => (Some(state), Some(handle)),
         None => (None, None),
     };
+    // The brand ring as the window icon — titlebar, taskbar, alt-tab.
+    // Without it every platform shows the generic missing-icon glyph,
+    // which reads as unfinished no matter how polished the content is.
+    let icon = {
+        let bytes = include_bytes!("../assets/icon.png");
+        let decoded = image::load_from_memory(bytes).expect("embedded icon decodes");
+        let rgba = decoded.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        egui::IconData {
+            rgba: rgba.into_raw(),
+            width,
+            height,
+        }
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([560.0, 720.0])
-            .with_title("Submarine"),
+            .with_title("Submarine")
+            .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };
     eframe::run_native(

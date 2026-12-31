@@ -20,8 +20,30 @@ impl crate::SubmarineApp {
                 "best in a quiet moment — or hold the mic close to your mouth in a loud room",
             )
             .small()
-            .color(crate::theme::AMBER),
+            .color(crate::theme::amber()),
         );
+        // Scan-progress grammar while recording: the circular ring
+        // filling toward 15 s, elapsed time inside, the record dot
+        // pulsing with live voice level. Replaces the wall-of-text
+        // status as the primary feedback — the text stays for detail.
+        if self.recorder.is_some() {
+            let now = std::time::Instant::now();
+            let elapsed = self
+                .recorder_started_at
+                .map(|start| now.duration_since(start).as_secs_f32())
+                .unwrap_or(0.0);
+            let target = 15.0f32;
+            let pulse = crate::anim::breathe(now, self.anim_epoch, 1.6);
+            crate::widgets::record_ring(
+                ui,
+                elapsed / target,
+                pulse,
+                self.meter_level,
+                elapsed.min(target),
+                target,
+            );
+            ui.add_space(4.0);
+        }
         ui.horizontal(|ui| {
             let recording = self.recorder.is_some();
             let label = if recording {
@@ -29,8 +51,18 @@ impl crate::SubmarineApp {
             } else {
                 "Record enrollment"
             };
-            if ui.button(label).clicked() {
+            // The one primary action on this tab renders filled — the
+            // same hierarchy grammar as the wizard's primary buttons.
+            let button = egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                .fill(if recording {
+                    crate::theme::red()
+                } else {
+                    crate::theme::blue()
+                })
+                .min_size(egui::vec2(130.0, 28.0));
+            if ui.add(button).clicked() {
                 if recording {
+                    self.recorder_started_at = None;
                     if let Some(recorder) = self.recorder.take() {
                         let recorded = recorder.take_samples();
                         let source_rate = recorder.source_rate();
@@ -95,6 +127,7 @@ impl crate::SubmarineApp {
                         Ok(recorder) => {
                             self.recording_device = self.settings.input_device.clone();
                             self.recorder = Some(recorder);
+                            self.recorder_started_at = Some(std::time::Instant::now());
                             self.enrollment_status = "recording… speak naturally".to_string();
                         }
                         Err(error) => {
@@ -107,6 +140,7 @@ impl crate::SubmarineApp {
             // mid-recording must not funnel the user into overwriting a
             // good voiceprint with a bad take — discarding costs nothing.
             if recording && ui.button("discard").clicked() {
+                self.recorder_started_at = None;
                 self.recorder = None;
                 self.recording_device = None;
                 self.enrollment_status = "recording discarded".to_string();

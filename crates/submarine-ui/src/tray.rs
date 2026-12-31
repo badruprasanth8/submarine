@@ -47,9 +47,36 @@ impl ksni::Tray for SubmarineTray {
         "Submarine".into()
     }
 
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        // The brand mark in the tray itself — recognition at a glance beats
+        // the generic microphone glyph every other audio app uses. ksni
+        // wants raw ARGB; the embedded PNG is RGBA with premultiplication
+        // not required at these alpha extremes.
+        let bytes = include_bytes!("../assets/icon.png");
+        if let Ok(decoded) = image::load_from_memory(bytes) {
+            let rgba = decoded.to_rgba8();
+            let (width, height) = rgba.dimensions();
+            let raw = rgba.into_raw();
+            // ksni expects network-byte-order ARGB per pixel.
+            let mut argb = Vec::with_capacity((width * height) as usize * 4);
+            for px in raw.chunks_exact(4) {
+                argb.push(px[3]);
+                argb.push(px[0]);
+                argb.push(px[1]);
+                argb.push(px[2]);
+            }
+            return vec![ksni::Icon {
+                width: width as i32,
+                height: height as i32,
+                data: argb,
+            }];
+        }
+        Vec::new()
+    }
+
     fn icon_name(&self) -> String {
-        // Theme icon available on essentially every freedesktop icon theme;
-        // a custom branded icon is cosmetic follow-up, not a blocker.
+        // Fallback only — icon_pixmap above takes precedence where the
+        // status-notifier host supports pixmaps.
         "audio-input-microphone".into()
     }
 

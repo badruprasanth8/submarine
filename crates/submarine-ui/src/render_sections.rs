@@ -82,7 +82,7 @@ impl crate::SubmarineApp {
                     egui::RichText::new(
                         "No virtual microphone found — Zoom/Teams cannot hear your isolated voice yet.",
                     )
-                    .color(crate::theme::AMBER),
+                    .color(crate::theme::amber()),
                 );
                 let installing = self.driver_install_rx.is_some();
                 let label = if installing {
@@ -91,7 +91,11 @@ impl crate::SubmarineApp {
                     "Install virtual microphone (one-time, admin)"
                 };
                 if ui
-                    .add_enabled(!installing, egui::Button::new(label))
+                    .add_enabled(
+                        !installing,
+                        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                            .fill(crate::theme::blue()),
+                    )
                     .clicked()
                 {
                     let (tx, rx) = std::sync::mpsc::channel();
@@ -163,8 +167,16 @@ impl crate::SubmarineApp {
             ("Discord", "Settings > Voice & Video > Input Device"),
         ] {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(app).strong().small());
-                ui.label(egui::RichText::new(path).small().weak());
+                // Fixed-width name column: ragged left edges read as
+                // unfinished, aligned columns read as a settings page.
+                ui.allocate_ui(egui::vec2(105.0, 16.0), |ui| {
+                    ui.label(egui::RichText::new(app).strong().small());
+                });
+                ui.label(
+                    egui::RichText::new(path)
+                        .small()
+                        .color(crate::theme::text_secondary()),
+                );
             });
         }
     }

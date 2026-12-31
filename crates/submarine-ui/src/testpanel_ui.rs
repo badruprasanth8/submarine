@@ -57,7 +57,16 @@ impl crate::SubmarineApp {
                     "Record a few seconds of yourself speaking — ideally with office noise or other voices around — then hear the raw microphone against what meetings actually receive.",
                 );
                 ui.add_space(4.0);
-                if ui.button("Start test").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("Start test").color(egui::Color32::WHITE),
+                        )
+                        .fill(crate::theme::blue())
+                        .min_size(egui::vec2(110.0, 28.0)),
+                    )
+                    .clicked()
+                {
                     self.test_status.clear();
                     if self.device_state != "active" {
                         // The test needs the virtual microphone carrying
@@ -79,10 +88,26 @@ impl crate::SubmarineApp {
                     .as_ref()
                     .map(|capture| capture.started.elapsed().as_secs())
                     .unwrap_or(0);
-                ui.label(format!(
-                    "recording {} of 8 s — speak naturally, and let the noise happen",
-                    elapsed + 1
-                ));
+                // Same scan-progress grammar as enrollment: ring toward
+                // the target, live record dot. One shape language for
+                // recording anywhere in the product.
+                let now = std::time::Instant::now();
+                let pulse = crate::anim::breathe(now, self.anim_epoch, 1.6);
+                let elapsed_f = elapsed as f32;
+                crate::widgets::record_ring(
+                    ui,
+                    elapsed_f / 8.0,
+                    pulse,
+                    self.meter_level,
+                    elapsed_f.min(8.0),
+                    8.0,
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("speak naturally — and let the noise happen")
+                        .small()
+                        .color(crate::theme::text_secondary()),
+                );
                 if ui.button("Stop now").clicked() {
                     self.finish_test_capture();
                 }

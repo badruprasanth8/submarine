@@ -1,42 +1,80 @@
-//! Zoom-workspace visual language: light layered surfaces, the signature
-//! blue reserved for actions, generous whitespace, hairline borders, soft
-//! radius, Inter typography. The palette constants are the single source
-//! of truth — render code references them instead of scattering literals.
+//! Visual language: light Zoom-workspace palette and the Avira-grade
+//! dark mode — consumer security products are dark-first because the
+//! glowing-status grammar reads premium on deep surfaces. Colors are
+//! functions of a runtime mode toggle instead of constants so the
+//! switch is live — no restart, the whole UI re-themes mid-frame.
 
 use eframe::egui;
+use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Zoom's signature action blue (#2D8CFF) — buttons, links, focus.
-pub(crate) const BLUE: egui::Color32 = egui::Color32::from_rgb(45, 140, 255);
-/// Hover/pressed steps of the action blue.
-pub(crate) const BLUE_HOVER: egui::Color32 = egui::Color32::from_rgb(38, 129, 242);
-pub(crate) const BLUE_PRESSED: egui::Color32 = egui::Color32::from_rgb(11, 92, 255);
-/// Near-black with a blue hint — primary text (#232333).
-pub(crate) const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(35, 35, 51);
-/// Muted gray-blue for secondary text (#747487).
-pub(crate) const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(116, 116, 135);
-/// Window background: a whisper of cool gray so the white cards layer
-/// visibly on top — the Zoom desktop layering trick.
-pub(crate) const APP_BG: egui::Color32 = egui::Color32::from_rgb(245, 247, 250);
-/// Card surface.
-pub(crate) const CARD_BG: egui::Color32 = egui::Color32::WHITE;
-/// Hairline card/widget border.
-pub(crate) const BORDER: egui::Color32 = egui::Color32::from_rgb(228, 230, 235);
-/// Healthy-signal green (#36A269).
-pub(crate) const GREEN: egui::Color32 = egui::Color32::from_rgb(54, 162, 105);
-/// Alert red (#E0284A).
-pub(crate) const RED: egui::Color32 = egui::Color32::from_rgb(224, 40, 74);
-/// Warning amber.
-pub(crate) const AMBER: egui::Color32 = egui::Color32::from_rgb(196, 118, 14);
-/// Neutral meter/input tint — the "before" in the before/after proof.
-pub(crate) const NEUTRAL_METER: egui::Color32 = egui::Color32::from_rgb(140, 148, 165);
-/// Empty meter track on light surfaces.
-pub(crate) const METER_TRACK: egui::Color32 = egui::Color32::from_rgb(232, 234, 239);
+static MODE: AtomicU8 = AtomicU8::new(0);
 
-/// Register the bundled Inter faces and install the light Zoom-derived
-/// visuals. Inter is OFL-licensed (license text bundled beside the fonts);
-/// it is visually indistinguishable from the neutral geometric sans the
-/// meeting-app category converged on, and — unlike egui's default — it
-/// actually contains the arrow glyphs our copy uses.
+pub(crate) fn dark_mode() -> bool {
+    MODE.load(Ordering::Relaxed) == 1
+}
+
+pub(crate) fn set_dark_mode(dark: bool) {
+    MODE.store(if dark { 1 } else { 0 }, Ordering::Relaxed);
+}
+
+fn pick(light: (u8, u8, u8), dark: (u8, u8, u8)) -> egui::Color32 {
+    let (r, g, b) = if dark_mode() { dark } else { light };
+    egui::Color32::from_rgb(r, g, b)
+}
+
+/// Zoom's signature action blue — brightened in dark mode so it keeps
+/// its contrast ratio against deep surfaces.
+pub(crate) fn blue() -> egui::Color32 {
+    pick((45, 140, 255), (92, 170, 255))
+}
+pub(crate) fn blue_hover() -> egui::Color32 {
+    pick((38, 129, 242), (110, 182, 255))
+}
+pub(crate) fn blue_pressed() -> egui::Color32 {
+    pick((11, 92, 255), (70, 150, 240))
+}
+pub(crate) fn text_primary() -> egui::Color32 {
+    pick((35, 35, 51), (232, 234, 242))
+}
+pub(crate) fn text_secondary() -> egui::Color32 {
+    pick((116, 116, 135), (148, 154, 170))
+}
+/// Window background. Dark: the deep navy-charcoal Avira/NVIDIA
+/// converge on — blue-black rather than neutral black, which keeps
+/// saturated accents from vibrating.
+pub(crate) fn app_bg() -> egui::Color32 {
+    pick((245, 247, 250), (17, 19, 27))
+}
+pub(crate) fn card_bg() -> egui::Color32 {
+    if dark_mode() {
+        egui::Color32::from_rgb(26, 29, 40)
+    } else {
+        egui::Color32::WHITE
+    }
+}
+pub(crate) fn border() -> egui::Color32 {
+    pick((228, 230, 235), (44, 48, 63))
+}
+pub(crate) fn green() -> egui::Color32 {
+    pick((54, 162, 105), (66, 186, 122))
+}
+pub(crate) fn red() -> egui::Color32 {
+    pick((224, 40, 74), (235, 92, 112))
+}
+pub(crate) fn amber() -> egui::Color32 {
+    pick((196, 118, 14), (232, 164, 64))
+}
+pub(crate) fn neutral_meter() -> egui::Color32 {
+    pick((140, 148, 165), (120, 128, 146))
+}
+pub(crate) fn meter_track() -> egui::Color32 {
+    pick((232, 234, 239), (40, 44, 58))
+}
+
+/// Register the bundled Inter faces and install the mode's visuals.
+/// Safe to re-call on theme switch: fonts are re-registered idempotently
+/// and the style is rebuilt from scratch — the whole UI re-themes on
+/// the next frame.
 pub(crate) fn apply(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
@@ -63,8 +101,6 @@ pub(crate) fn apply(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();
-    // Inter reads smaller than egui's default face at the same point size;
-    // these land at comfortable desktop-app scale.
     use egui::TextStyle::*;
     style.text_styles.insert(
         Heading,
@@ -83,50 +119,86 @@ pub(crate) fn apply(ctx: &egui::Context) {
         .text_styles
         .insert(Monospace, egui::FontId::monospace(12.5));
 
-    // Zoom spacing: generous everywhere — the product reads calmer when
-    // nothing crowds anything else.
     style.spacing.item_spacing = egui::vec2(10.0, 10.0);
     style.spacing.button_padding = egui::vec2(14.0, 7.0);
     style.spacing.indent = 20.0;
     style.spacing.window_margin = egui::Margin::same(16);
 
-    let mut visuals = egui::Visuals::light();
-    visuals.panel_fill = APP_BG;
-    visuals.window_fill = APP_BG;
-    visuals.extreme_bg_color = egui::Color32::WHITE;
-    visuals.faint_bg_color = egui::Color32::from_rgb(240, 242, 246);
-    visuals.hyperlink_color = BLUE;
-    visuals.selection.bg_fill = BLUE.linear_multiply(0.25);
-    visuals.selection.stroke = egui::Stroke::new(1.0, BLUE);
+    let dark = dark_mode();
+    let mut visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    visuals.panel_fill = app_bg();
+    visuals.window_fill = app_bg();
+    visuals.extreme_bg_color = if dark {
+        egui::Color32::from_rgb(10, 11, 16)
+    } else {
+        egui::Color32::WHITE
+    };
+    visuals.faint_bg_color = if dark {
+        egui::Color32::from_rgb(32, 36, 48)
+    } else {
+        egui::Color32::from_rgb(240, 242, 246)
+    };
+    visuals.hyperlink_color = blue();
+    visuals.selection.bg_fill = blue().linear_multiply(0.25);
+    visuals.selection.stroke = egui::Stroke::new(1.0f32, blue());
 
     let radius = egui::CornerRadius::same(6);
     visuals.widgets.noninteractive.corner_radius = radius;
-    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
-    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0f32, border());
 
     visuals.widgets.inactive.corner_radius = radius;
     // Slider rails paint with bg_fill — NOT weak_bg_fill (egui slider.rs
     // paints the rail from widgets.inactive.bg_fill): white here is why
     // the rail was invisible on white cards through two color-only fix
-    // attempts. The gray-blue doubles as the secondary-button fill,
-    // which is the Zoom look anyway.
-    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(223, 227, 234);
-    visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(223, 227, 234);
-    visuals.widgets.inactive.bg_stroke =
-        egui::Stroke::new(1.0, egui::Color32::from_rgb(178, 186, 199));
-    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    // attempts. The fill doubles as the secondary-button face.
+    visuals.widgets.inactive.bg_fill = if dark {
+        egui::Color32::from_rgb(52, 57, 74)
+    } else {
+        egui::Color32::from_rgb(223, 227, 234)
+    };
+    visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(
+        1.0f32,
+        if dark {
+            egui::Color32::from_rgb(70, 76, 96)
+        } else {
+            egui::Color32::from_rgb(178, 186, 199)
+        },
+    );
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
 
     visuals.widgets.hovered.corner_radius = radius;
-    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(235, 243, 255);
-    visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(210, 218, 228);
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, BLUE.linear_multiply(0.5));
-    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.hovered.bg_fill = if dark {
+        egui::Color32::from_rgb(44, 52, 72)
+    } else {
+        egui::Color32::from_rgb(235, 243, 255)
+    };
+    visuals.widgets.hovered.weak_bg_fill = if dark {
+        egui::Color32::from_rgb(58, 64, 82)
+    } else {
+        egui::Color32::from_rgb(210, 218, 228)
+    };
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0f32, blue().linear_multiply(0.5));
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
 
     visuals.widgets.active.corner_radius = radius;
-    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(214, 233, 255);
-    visuals.widgets.active.weak_bg_fill = egui::Color32::from_rgb(198, 218, 244);
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, BLUE);
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.active.bg_fill = if dark {
+        egui::Color32::from_rgb(38, 58, 92)
+    } else {
+        egui::Color32::from_rgb(214, 233, 255)
+    };
+    visuals.widgets.active.weak_bg_fill = if dark {
+        egui::Color32::from_rgb(48, 66, 98)
+    } else {
+        egui::Color32::from_rgb(198, 218, 244)
+    };
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0f32, blue());
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
 
     style.visuals = visuals;
     ctx.set_style(style);
@@ -134,26 +206,35 @@ pub(crate) fn apply(ctx: &egui::Context) {
 
 /// Section heading in the semibold face — `RichText::strong` cannot reach
 /// it because egui picks the first font in the family list per glyph.
+/// Section labels inside cards: smaller and quieter than headings so the
+/// eye reads the group structure without a wall of same-weight text.
+pub(crate) fn subheading(text: &str) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(12.5)
+        .strong()
+        .color(text_secondary())
+}
+
 pub(crate) fn heading(text: &str) -> egui::RichText {
     egui::RichText::new(text)
         .font(egui::FontId::new(
             17.0,
             egui::FontFamily::Name("inter-semibold".into()),
         ))
-        .color(TEXT_PRIMARY)
+        .color(text_primary())
 }
 
-/// Secondary explanatory text — the muted gray-blue the palette reserves
+/// Secondary explanatory text — the muted tone the palette reserves
 /// for anything that is not the primary read.
 pub(crate) fn secondary(text: impl Into<String>) -> egui::RichText {
-    egui::RichText::new(text.into()).color(TEXT_SECONDARY)
+    egui::RichText::new(text.into()).color(text_secondary())
 }
 
-/// Primary action button: Zoom blue fill, white label, soft radius.
+/// Primary action button: blue fill, white label, soft radius.
 pub(crate) fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
         egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE))
-            .fill(BLUE)
+            .fill(blue())
             .stroke(egui::Stroke::NONE)
             .corner_radius(egui::CornerRadius::same(6)),
     )

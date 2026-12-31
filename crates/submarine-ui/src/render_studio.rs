@@ -56,21 +56,93 @@ impl crate::SubmarineApp {
             } else {
                 0.0
             };
-            ui.add(egui::ProgressBar::new(fraction).show_percentage());
-            ui.label(
-                egui::RichText::new(if total == 0 {
-                    "loading the voice model…".to_string()
-                } else {
-                    format!("cleaning — {done} of {total} chunks")
-                })
-                .small()
-                .color(crate::theme::TEXT_SECONDARY),
-            );
+            ui.horizontal(|ui| {
+                crate::widgets::progress_ring(
+                    ui,
+                    fraction,
+                    &format!("{}%", (fraction * 100.0) as u32),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(if total == 0 {
+                        "loading the voice model…".to_string()
+                    } else {
+                        format!("cleaning — {done} of {total} chunks")
+                    })
+                    .small()
+                    .color(crate::theme::text_secondary()),
+                );
+            });
             // The bar only moves when frames repaint.
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));
         } else {
             let enrolled = !enrollment_members().is_empty();
+            // Drop zone: the inviting empty-state grammar — a dashed target
+            // that lights up when a file hovers over it. Dragging a file
+            // onto the app is what non-technical users actually try first.
+            let hovering = !ui.ctx().input(|i| i.raw.hovered_files.is_empty());
+            let frame = egui::Frame::new()
+                .fill(if hovering {
+                    crate::theme::blue().gamma_multiply(0.12)
+                } else {
+                    egui::Color32::TRANSPARENT
+                })
+                .stroke(egui::Stroke::new(
+                    1.0f32,
+                    if hovering {
+                        crate::theme::blue()
+                    } else {
+                        crate::theme::border()
+                    },
+                ))
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 18));
+            let _zone = frame
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new(if hovering {
+                                "drop it — we take it from here"
+                            } else {
+                                "drop a recording here"
+                            })
+                            .size(13.0)
+                            .color(if hovering {
+                                crate::theme::blue()
+                            } else {
+                                crate::theme::text_secondary()
+                            }),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new("wav, mp3, m4a, flac, ogg, mp4")
+                                .small()
+                                .color(crate::theme::text_secondary()),
+                        );
+                    });
+                })
+                .response;
+            let dropped_files = ui.ctx().input(|i| i.raw.dropped_files.clone());
+            if let Some(file) = dropped_files.into_iter().next() {
+                if let Some(path) = file.path {
+                    if enrolled {
+                        self.studio_status.clear();
+                        let paths = enrollment_members()
+                            .into_iter()
+                            .map(|(_, path)| path)
+                            .collect();
+                        self.studio_job = Some(crate::studio::start_studio_job_for(path, paths));
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(200));
+                    } else {
+                        self.studio_status =
+                            "enroll your voice first — studio uses your voiceprint".to_string();
+                    }
+                }
+            }
+            ui.add_space(4.0);
             if ui
                 .add_enabled(enrolled, egui::Button::new("Choose a recording…"))
                 .on_hover_text(if enrolled {
@@ -94,7 +166,7 @@ impl crate::SubmarineApp {
             ui.label(
                 egui::RichText::new(&self.studio_status)
                     .small()
-                    .color(crate::theme::TEXT_SECONDARY),
+                    .color(crate::theme::text_secondary()),
             );
         }
         // After a successful clean, offer instant playback — hearing the
@@ -114,7 +186,18 @@ impl crate::SubmarineApp {
                         let active =
                             self.studio_playing && self.studio_playing_original == source_original;
                         let label = if active { "stop playback" } else { label_idle };
-                        if ui.button(label).clicked() {
+                        // The cleaned playback is the payoff — the proof-of-
+                        // value click — so it carries the primary fill while
+                        // the original stays secondary chrome.
+                        let button = if source_original {
+                            egui::Button::new(label)
+                        } else {
+                            egui::Button::new(
+                                egui::RichText::new(label).color(egui::Color32::WHITE),
+                            )
+                            .fill(crate::theme::blue())
+                        };
+                        if ui.add(button).clicked() {
                             if self.studio_playing {
                                 self.playback = None;
                                 self.studio_playing = false;

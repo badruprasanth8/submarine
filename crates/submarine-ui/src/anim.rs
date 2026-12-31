@@ -40,5 +40,5 @@ pub(crate) fn ease_out_cubic(t: f32) -> f32 {
 /// repaints on input by default; without this the ring freezes the
 /// moment the user stops touching the mouse.
 pub(crate) fn keep_animating(ctx: &egui::Context) {
-    ctx.request_repaint_after(std::time::Duration::from_millis(33));
+    ctx.request_repaint_after(std::time::Duration::from_millis(66));
 }

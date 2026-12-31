@@ -83,8 +83,16 @@ impl crate::SubmarineApp {
         // When the engine is off and no transition is in flight the app
         // falls back to egui's on-demand repainting and idles at zero.
         let engine_on = self.engine.is_some() || self.next_restart_at.is_some();
+        let recording = self.recorder.is_some();
         let fade_elapsed = self.tab_switched_at.elapsed().as_secs_f32();
-        if engine_on || fade_elapsed < 0.2 {
+        // Animation is the product grammar, but it is not free: every
+        // repainted frame costs CPU the user could be spending on the
+        // isolation itself. A minimized or hidden window animates for
+        // nobody — pause the loop entirely until it is visible again.
+        let minimized = ui
+            .ctx()
+            .input(|input| input.viewport().minimized.unwrap_or(false));
+        if (engine_on || recording || fade_elapsed < 0.2) && !minimized {
             crate::anim::keep_animating(ui.ctx());
         }
         match self.active_tab {
@@ -134,7 +142,7 @@ impl crate::SubmarineApp {
         if fade_t < 1.0 {
             let alpha = ((1.0 - crate::anim::ease_out_cubic(fade_t)) * 255.0) as u8;
             if alpha > 4 {
-                let overlay = crate::theme::APP_BG.gamma_multiply(alpha as f32 / 255.0);
+                let overlay = crate::theme::app_bg().gamma_multiply(alpha as f32 / 255.0);
                 ui.painter().rect_filled(ui.max_rect(), 0.0, overlay);
             }
         }
@@ -192,7 +200,7 @@ impl crate::SubmarineApp {
         ui.label(
             egui::RichText::new(mode_help)
                 .small()
-                .color(crate::theme::TEXT_SECONDARY),
+                .color(crate::theme::text_secondary()),
         );
 
         // Strength dial — the control NVIDIA users mass-downgraded to
@@ -271,6 +279,7 @@ impl crate::SubmarineApp {
     fn render_settings_card(&mut self, ui: &mut egui::Ui) {
         ui.label(crate::theme::heading("Settings"));
         ui.add_space(4.0);
+        ui.label(crate::theme::subheading("Startup"));
         if ui
             .checkbox(
                 &mut self.settings.start_with_computer,
@@ -300,6 +309,8 @@ impl crate::SubmarineApp {
         {
             self.settings.save();
         }
+        ui.add_space(6.0);
+        ui.label(crate::theme::subheading("Voice"));
         if ui
             .checkbox(&mut self.settings.enrichment, "Voice enrichment")
             .on_hover_text("high-pass, presence EQ and compressor on the isolated voice")
@@ -307,6 +318,9 @@ impl crate::SubmarineApp {
         {
             self.settings.save();
         }
+        // Live theme switch: re-running apply() rebuilds fonts+style
+        // idempotently and the very next frame renders in the new mode —
+        // the most visible piece of the consumer-product polish grammar.
         if ui
             .checkbox(&mut self.settings.neural_cleanup, "Extra voice cleanup (neural)")
             .on_hover_text(
@@ -329,6 +343,20 @@ impl crate::SubmarineApp {
             self.engine_setting_changed();
         }
 
+        ui.add_space(6.0);
+        ui.label(crate::theme::subheading("Appearance"));
+        if ui
+            .checkbox(&mut self.settings.dark_mode, "Dark theme")
+            .on_hover_text(
+                "the deep-surface look with glowing status colors — switches live, no restart",
+            )
+            .changed()
+        {
+            crate::theme::set_dark_mode(self.settings.dark_mode);
+            crate::theme::apply(ui.ctx());
+            self.settings.save();
+        }
+
         ui.add_space(8.0);
         ui.separator();
         ui.horizontal(|ui| {
@@ -345,7 +373,7 @@ impl crate::SubmarineApp {
             }
             if let Some(copied) = self.diagnostics_copied_at {
                 if copied.elapsed() < std::time::Duration::from_secs(2) {
-                    ui.label(egui::RichText::new("copied").color(crate::theme::GREEN));
+                    ui.label(egui::RichText::new("copied").color(crate::theme::green()));
                     // The confirmation expires on a timer — drive the
                     // repaint clock or it would linger until the next
                     // interaction.

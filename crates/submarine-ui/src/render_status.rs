@@ -16,7 +16,21 @@ impl crate::SubmarineApp {
         let state = self.device_state.as_str();
         let running =
             self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
-        let (mode, title, subtitle) = if state == "active" {
+        // Honesty gate: in voiceprint modes the engine without any enrolled
+        // voice is running noise suppression at best — it cannot isolate
+        // anyone. Claiming "your voice is protected" then would be the exact
+        // marketing-over-truth pattern the trust surface disavows.
+        let voiceprint_missing = matches!(
+            self.settings.mode,
+            crate::settings::IsolationMode::Individual | crate::settings::IsolationMode::Group
+        ) && crate::enrollment::enrollment_members().is_empty();
+        let (mode, title, subtitle) = if state == "active" && voiceprint_missing {
+            (
+                crate::widgets::HeroMode::Transition,
+                "No voiceprint",
+                "enroll your voice in the Voice tab — nothing is isolated yet",
+            )
+        } else if state == "active" {
             (
                 crate::widgets::HeroMode::Active,
                 "Isolating",
@@ -26,7 +40,7 @@ impl crate::SubmarineApp {
             (
                 crate::widgets::HeroMode::Error,
                 "Attention",
-                "the engine hit a problem — see Settings",
+                "the engine hit a problem — see below",
             )
         } else if running {
             (
@@ -52,20 +66,9 @@ impl crate::SubmarineApp {
             .engine_input_dbfs
             .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
             .unwrap_or(0.0);
-        crate::widgets::hero_ring(ui, mode, phase, intensity, title, subtitle);
+        let scan_spin = crate::anim::spin(now, self.anim_epoch, 6.0);
+        crate::widgets::hero_ring(ui, mode, phase, scan_spin, intensity, title, subtitle);
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new("Submarine")
-                .font(egui::FontId::new(
-                    24.0,
-                    egui::FontFamily::Name("inter-semibold".into()),
-                ))
-                .color(crate::theme::TEXT_PRIMARY),
-        );
-        ui.label(crate::theme::secondary(
-            "Real-time voice isolation for calls",
-        ));
-        ui.add_space(8.0);
 
         ui.horizontal(|ui| {
             // "Running" for button purposes includes a pending restart:
@@ -77,9 +80,9 @@ impl crate::SubmarineApp {
             let running =
                 self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
             let (button, fill) = if running {
-                ("Stop engine", crate::theme::RED)
+                ("Stop engine", crate::theme::red())
             } else {
-                ("Start engine", crate::theme::BLUE)
+                ("Start engine", crate::theme::blue())
             };
             if ui
                 .add(
@@ -95,26 +98,6 @@ impl crate::SubmarineApp {
                     self.start_engine();
                 }
             }
-            // Traffic-light status: green while audio is flowing,
-            // amber for transitional states, red for failure, gray
-            // when stopped — readable across the room mid-call.
-            let state = self.device_state.as_str();
-            let dot_color = if state == "active" {
-                crate::theme::GREEN
-            } else if state.contains("failed") || state.contains("error") {
-                crate::theme::RED
-            } else if state == "stopped" {
-                egui::Color32::GRAY
-            } else {
-                crate::theme::AMBER
-            };
-            // Drawn circle rather than a unicode bullet: egui's
-            // default font has no ● glyph and renders tofu.
-            let (dot_rect, _) =
-                ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-            ui.painter()
-                .circle_filled(dot_rect.center(), 6.0, dot_color);
-            ui.label(egui::RichText::new(state).strong());
         });
 
         // Trayless platforms (Windows and macOS today — ksni is Linux-only):
@@ -133,7 +116,27 @@ impl crate::SubmarineApp {
                     "closing the window minimizes it — stop the engine first to quit fully",
                 )
                 .small()
-                .color(crate::theme::AMBER),
+                .color(crate::theme::amber()),
+            );
+        }
+
+        // Failure guidance in plain language, where the user actually
+        // looks — the hero says WHAT (attention) and this says HOW to fix
+        // it. The restart loop burying this in a log tab is how users end
+        // up stuck: platform-specific steps beat raw backend noise.
+        if self.device_state.starts_with("failed") {
+            ui.add_space(4.0);
+            let guidance = if cfg!(target_os = "windows") {
+                "Windows may be blocking the microphone. Open Settings → Privacy & security → Microphone, turn on both \"Microphone access\" and \"Let desktop apps access your microphone\", then press Start engine. If it still fails, check the input device in the Setup tab and copy diagnostics here."
+            } else if cfg!(target_os = "macos") {
+                "macOS may be blocking the microphone. Open System Settings → Privacy & Security → Microphone, enable Submarine, then press Start engine. If it still fails, check the input device in the Setup tab and copy diagnostics here."
+            } else {
+                "The engine could not start. Most often no working microphone was found: check the input device in the Setup tab, connect a microphone, then press Start engine. Copy diagnostics in Settings if it persists."
+            };
+            ui.label(
+                egui::RichText::new(guidance)
+                    .small()
+                    .color(crate::theme::red()),
             );
         }
 
@@ -146,7 +149,9 @@ impl crate::SubmarineApp {
             // before/after contrast is the visible proof of cleaning the
             // whole category's main screens are built around.
             ui.horizontal(|ui| {
-                ui.label("Your mic");
+                ui.allocate_ui(egui::vec2(96.0, 16.0), |ui| {
+                    ui.label(egui::RichText::new("raw microphone").small());
+                });
                 // -60..0 dBFS spans digital silence to full scale.
                 let level = self
                     .engine_input_dbfs
@@ -156,7 +161,7 @@ impl crate::SubmarineApp {
                     ui,
                     &mut self.engine_meter_level,
                     level,
-                    crate::theme::NEUTRAL_METER,
+                    crate::theme::neutral_meter(),
                 );
             });
             // The mid-call version of the enrollment proximity guidance:
@@ -171,14 +176,16 @@ impl crate::SubmarineApp {
                             "the room is competing with your voice — move the mic closer to your mouth",
                         )
                         .small()
-                        .color(crate::theme::RED),
+                        .color(crate::theme::red()),
                     );
                 }
             }
             // Output is the proof the pipeline is rendering, not just
             // hearing: input can move while inference silently stalls.
             ui.horizontal(|ui| {
-                ui.label("Submarine");
+                ui.allocate_ui(egui::vec2(96.0, 16.0), |ui| {
+                    ui.label(egui::RichText::new("meetings hear").small());
+                });
                 let level = self
                     .engine_output_dbfs
                     .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
@@ -189,9 +196,9 @@ impl crate::SubmarineApp {
             // approaches 100% the machine cannot keep up and audio glitches.
             if let Some(load) = self.engine_load_pct {
                 let color = if load > 70.0 {
-                    crate::theme::AMBER
+                    crate::theme::amber()
                 } else {
-                    crate::theme::NEUTRAL_METER
+                    crate::theme::neutral_meter()
                 };
                 ui.label(
                     egui::RichText::new(format!("Load {load:.0}%"))
@@ -217,7 +224,7 @@ impl crate::SubmarineApp {
                             ui.label(
                                 egui::RichText::new("warning:")
                                     .strong()
-                                    .color(crate::theme::AMBER),
+                                    .color(crate::theme::amber()),
                             );
                             // Sentences exceed the default window
                             // width; wrap instead of clipping the
@@ -235,7 +242,7 @@ impl crate::SubmarineApp {
         if self.model_missing && self.settings.mode != IsolationMode::GroupNoFilter {
             ui.add_space(6.0);
             ui.colored_label(
-                crate::theme::RED,
+                crate::theme::red(),
                 egui::RichText::new(
                     "Voice model not found — the engine cannot start. \
                              Run scripts/download-models.sh in your checkout, \

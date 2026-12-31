@@ -18,7 +18,7 @@ impl crate::SubmarineApp {
                     .size(15.0)
                     .color(egui::Color32::WHITE),
             )
-            .fill(crate::theme::BLUE)
+            .fill(crate::theme::blue())
             .min_size(egui::vec2(140.0, 32.0)),
         )
     }
@@ -45,9 +45,9 @@ impl crate::SubmarineApp {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 12.0), egui::Sense::hover());
                 let color = if i == step {
-                    crate::theme::BLUE
+                    crate::theme::blue()
                 } else {
-                    crate::theme::BORDER
+                    crate::theme::border()
                 };
                 ui.painter().circle_filled(rect.center(), 4.0, color);
             }
@@ -55,20 +55,45 @@ impl crate::SubmarineApp {
         ui.add_space(12.0);
         match step {
             0 => {
-                ui.label(
-                    "Submarine isolates your voice from office noise and other \
-                     people's voices in real time, and gives meeting apps a clean \
-                     virtual microphone.",
-                );
-                ui.add_space(8.0);
-                ui.label("Setup takes about a minute.");
-                ui.add_space(16.0);
-                if Self::primary_button(ui, "Get started").clicked() {
-                    self.wizard_step = Some(1);
-                }
-                if ui.button("Skip setup").clicked() {
-                    self.wizard_step = None;
-                }
+                ui.add_space(40.0);
+                ui.vertical_centered(|ui| {
+                    // The product glyph as the welcome visual — first contact
+                    // should look like a product, not a form. Breathing gently:
+                    // the motion grammar that runs through the whole app.
+                    {
+                        let now = std::time::Instant::now();
+                        let phase = crate::anim::breathe(now, self.anim_epoch, 3.2);
+                        crate::widgets::hero_ring(
+                            ui,
+                            crate::widgets::HeroMode::Active,
+                            phase,
+                            crate::anim::spin(now, self.anim_epoch, 6.0),
+                            0.0,
+                            "Submarine",
+                            "your voice, isolated",
+                        );
+                    }
+                    ui.add_space(12.0);
+                    ui.label(
+                        "Submarine isolates your voice from office noise and other \
+                         people's voices in real time, and gives meeting apps \
+                         a clean virtual microphone.",
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Setup takes about a minute.")
+                            .small()
+                            .color(crate::theme::text_secondary()),
+                    );
+                    ui.add_space(20.0);
+                    if Self::primary_button(ui, "Get started").clicked() {
+                        self.wizard_step = Some(1);
+                    }
+                    ui.add_space(4.0);
+                    if ui.button("Skip setup").clicked() {
+                        self.wizard_step = None;
+                    }
+                });
             }
             1 => {
                 ui.label("Pick the microphone you use for calls:");
@@ -80,7 +105,7 @@ impl crate::SubmarineApp {
                         egui::RichText::new(
                             "No microphones found. Connect a microphone or headset, then restart the app — or continue with the system default and enroll later.",
                         )
-                        .color(crate::theme::AMBER),
+                        .color(crate::theme::amber()),
                     );
                     ui.add_space(6.0);
                 }
@@ -129,7 +154,7 @@ impl crate::SubmarineApp {
                          microphone close to your mouth while recording — \
                          close speech drowns out the noise around you.",
                     )
-                    .color(crate::theme::AMBER),
+                    .color(crate::theme::amber()),
                 );
                 ui.add_space(10.0);
                 let recording = self.recorder.is_some();
@@ -138,8 +163,40 @@ impl crate::SubmarineApp {
                 } else {
                     "Start recording"
                 };
-                if ui.button(label).clicked() {
+                if recording {
+                    // Same scan-progress grammar as the main panel: the
+                    // ring toward 15 s, live voice-reactive dot. First-run
+                    // users enroll here — the primary audience.
+                    let now = std::time::Instant::now();
+                    let elapsed = self
+                        .recorder_started_at
+                        .map(|start| now.duration_since(start).as_secs_f32())
+                        .unwrap_or(0.0);
+                    let target = 15.0f32;
+                    let pulse = crate::anim::breathe(now, self.anim_epoch, 1.6);
+                    ui.vertical_centered(|ui| {
+                        crate::widgets::record_ring(
+                            ui,
+                            elapsed / target,
+                            pulse,
+                            self.meter_level,
+                            elapsed.min(target),
+                            target,
+                        );
+                    });
+                    ui.add_space(6.0);
+                }
+                let record_button =
+                    egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                        .fill(if recording {
+                            crate::theme::red()
+                        } else {
+                            crate::theme::blue()
+                        })
+                        .min_size(egui::vec2(130.0, 28.0));
+                if ui.add(record_button).clicked() {
                     if recording {
+                        self.recorder_started_at = None;
                         if let Some(recorder) = self.recorder.take() {
                             let recorded = recorder.take_samples();
                             let source_rate = recorder.source_rate();
@@ -193,6 +250,7 @@ impl crate::SubmarineApp {
                             Ok(recorder) => {
                                 self.recording_device = self.settings.input_device.clone();
                                 self.recorder = Some(recorder);
+                                self.recorder_started_at = Some(std::time::Instant::now());
                                 self.enrollment_status = "recording… speak naturally".to_string();
                             }
                             Err(error) => {
@@ -224,7 +282,7 @@ impl crate::SubmarineApp {
                              much closer to your mouth; distance is the whole game",
                         )
                         .small()
-                        .color(crate::theme::RED),
+                        .color(crate::theme::red()),
                     );
                     ui.add_space(6.0);
                 } else if self.enrollment_noise_warning {
@@ -235,7 +293,7 @@ impl crate::SubmarineApp {
                              moment or with the mic closer when you can",
                         )
                         .small()
-                        .color(crate::theme::AMBER),
+                        .color(crate::theme::amber()),
                     );
                     ui.add_space(6.0);
                 }
@@ -267,12 +325,49 @@ impl crate::SubmarineApp {
                 let pick_copy = "Voice enrolled. Start the engine and select \
                      'Submarine_Microphone' as your mic in Zoom or Teams.";
                 ui.label(pick_copy);
+                // The driver seam: on Windows the pick-copy above names a
+                // device that does not exist until the cable driver is
+                // installed — offering the install right here, inside the
+                // wizard, is the difference between seamless and a dead end
+                // the user has to hunt through tabs to resolve.
+                #[cfg(target_os = "windows")]
+                if !crate::driver_install::cable_present(&self.output_devices) {
+                    ui.add_space(10.0);
+                    ui.label(
+                        egui::RichText::new(
+                            "one more step: Windows needs the virtual microphone driver (one-time, admin)",
+                        )
+                        .small()
+                        .color(crate::theme::amber()),
+                    );
+                    let installing = self.driver_install_rx.is_some();
+                    let label = if installing {
+                        "downloading installer…"
+                    } else {
+                        "Install virtual microphone"
+                    };
+                    if ui
+                        .add_enabled(!installing, egui::Button::new(label))
+                        .clicked()
+                    {
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.driver_install_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let _ = tx.send(crate::driver_install::download_and_launch_installer());
+                        });
+                    }
+                    if !self.driver_install_msg.is_empty() {
+                        ui.label(egui::RichText::new(&self.driver_install_msg).small());
+                    }
+                }
                 ui.add_space(16.0);
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;
                     self.start_engine();
                 }
-                if Self::primary_button(ui, "Finish").clicked() {
+                // The quiet exit is secondary chrome, not a second primary
+                // action — two filled blue buttons read as a coin flip.
+                if ui.button("Finish without starting").clicked() {
                     self.wizard_step = None;
                 }
             }

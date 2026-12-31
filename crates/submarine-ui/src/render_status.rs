@@ -16,7 +16,21 @@ impl crate::SubmarineApp {
         let state = self.device_state.as_str();
         let running =
             self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
-        let (mode, title, subtitle) = if state == "active" {
+        // Honesty gate: in voiceprint modes the engine without any enrolled
+        // voice is running noise suppression at best — it cannot isolate
+        // anyone. Claiming "your voice is protected" then would be the exact
+        // marketing-over-truth pattern the trust surface disavows.
+        let voiceprint_missing = matches!(
+            self.settings.mode,
+            crate::settings::IsolationMode::Individual | crate::settings::IsolationMode::Group
+        ) && crate::enrollment::enrollment_members().is_empty();
+        let (mode, title, subtitle) = if state == "active" && voiceprint_missing {
+            (
+                crate::widgets::HeroMode::Transition,
+                "No voiceprint",
+                "enroll your voice in the Voice tab — nothing is isolated yet",
+            )
+        } else if state == "active" {
             (
                 crate::widgets::HeroMode::Active,
                 "Isolating",

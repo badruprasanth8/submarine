@@ -25,6 +25,24 @@ CPU roughly doubles (~17% -> ~35% of one core on the validation machine)
 and latency grows ~10 ms. Weak-hardware escape: Settings toggle off; the
 overload warning names it.
 
+## Chain synergy with auto-enrollment
+
+Live three-phase test (realistic mix -> interferers-only -> target-only),
+output RMS with the auto-learned voiceprint — enrollment-free mode:
+
+| phase | auto, no cleanup | auto + cleanup |
+|---|---|---|
+| loud-office mix | -21.8 dBFS | -25.4 dBFS |
+| interferers only | -23.4 dBFS | **-32.7 dBFS** |
+| target voice only | -24.4 dBFS | -27.6 dBFS |
+
+The second stage mops up exactly what a contaminated voiceprint leaks:
+interferer rejection improves +9.3 dB while target-voice audibility is
+fully preserved (-27.6 vs -27.4 for a clean explicit enrollment). The
+two non-negotiables compound: enrollment-free operation needs the cleanup
+stage to reach viable rejection, which is the product reason both ship
+as defaults together.
+
 ## Platform constraint
 
 Cleanup runs at 48 kHz only — the model's native rate. When the output

@@ -103,6 +103,14 @@ impl crate::SubmarineApp {
                                     );
                                     let voice_to_room =
                                         enrollment_voice_to_room_db(&recorded, source_rate);
+                                    crate::enrollment::write_quality_sidecar(
+                                        &target,
+                                        &crate::enrollment::EnrollmentQuality {
+                                            noise_floor_db: floor_db,
+                                            voice_to_room_db: voice_to_room,
+                                            voice_seconds,
+                                        },
+                                    );
                                     if voice_to_room < 15.0 {
                                         format!(
                                             "{base} — warning: the room was nearly as loud as your voice; isolation cannot separate that. Re-record with the mic much closer to your mouth — distance is the whole game"
@@ -165,12 +173,41 @@ impl crate::SubmarineApp {
                             .map(|n| n.to_string_lossy().to_string())
                             .unwrap_or_default()
                     ));
+                    // The protection score: one glanceable word per voice,
+                    // from metrics captured honestly at save time — the
+                    // saved audio itself is voice-selected and cannot be
+                    // re-measured. Enrollments predating the sidecar say so
+                    // instead of guessing.
+                    match crate::enrollment::read_quality_sidecar(path) {
+                        Some(quality) => {
+                            let grade = crate::enrollment::quality_grade(&quality);
+                            let color = match grade {
+                                "strong" => crate::theme::green(),
+                                "fair" => crate::theme::amber(),
+                                _ => crate::theme::red(),
+                            };
+                            ui.label(egui::RichText::new(grade).small().color(color))
+                                .on_hover_text(format!(
+                                    "noise floor {:.0} dB, voice-to-room {:.0} dB — measured when recorded",
+                                    quality.noise_floor_db, quality.voice_to_room_db
+                                ));
+                        }
+                        None => {
+                            ui.label(
+                                egui::RichText::new("not measured")
+                                    .small()
+                                    .color(crate::theme::text_secondary()),
+                            )
+                            .on_hover_text("recorded before quality measurement existed — re-record to measure");
+                        }
+                    }
                     if ui.small_button("delete").clicked() {
                         remove = Some(path.clone());
                     }
                 });
             }
             if let Some(path) = remove {
+                let _ = std::fs::remove_file(crate::enrollment::quality_sidecar_path(&path));
                 match std::fs::remove_file(&path) {
                     Ok(()) => {
                         self.enrollment_status = format!(

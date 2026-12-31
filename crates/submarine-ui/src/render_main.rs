@@ -397,7 +397,26 @@ impl crate::SubmarineApp {
             .collect();
         let mut tail = tail;
         tail.reverse();
-        ui.monospace(tail.join("\n"));
+        // Line-level color coding: in a support conversation the user is
+        // usually staring at this log for the first time, and "which line
+        // matters" should be answered by the rendering, not by reading
+        // twelve monochrome rows.
+        for line in tail {
+            let lower = line.to_lowercase();
+            let color =
+                if lower.contains("fail") || lower.contains("error") || lower.contains("giving up")
+                {
+                    crate::theme::red()
+                } else if lower.contains("warn")
+                    || lower.contains("restart")
+                    || lower.contains("overload")
+                {
+                    crate::theme::amber()
+                } else {
+                    crate::theme::text_secondary()
+                };
+            ui.label(egui::RichText::new(line).monospace().small().color(color));
+        }
     }
 }
 

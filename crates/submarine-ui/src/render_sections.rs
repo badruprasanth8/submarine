@@ -91,7 +91,11 @@ impl crate::SubmarineApp {
                     "Install virtual microphone (one-time, admin)"
                 };
                 if ui
-                    .add_enabled(!installing, egui::Button::new(label))
+                    .add_enabled(
+                        !installing,
+                        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                            .fill(crate::theme::blue()),
+                    )
                     .clicked()
                 {
                     let (tx, rx) = std::sync::mpsc::channel();

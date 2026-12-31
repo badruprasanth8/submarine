@@ -174,17 +174,27 @@ impl crate::SubmarineApp {
                         .unwrap_or(0.0);
                     let target = 15.0f32;
                     let pulse = crate::anim::breathe(now, self.anim_epoch, 1.6);
-                    crate::widgets::record_ring(
-                        ui,
-                        elapsed / target,
-                        pulse,
-                        self.meter_level,
-                        elapsed.min(target),
-                        target,
-                    );
+                    ui.vertical_centered(|ui| {
+                        crate::widgets::record_ring(
+                            ui,
+                            elapsed / target,
+                            pulse,
+                            self.meter_level,
+                            elapsed.min(target),
+                            target,
+                        );
+                    });
                     ui.add_space(6.0);
                 }
-                if ui.button(label).clicked() {
+                let record_button =
+                    egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+                        .fill(if recording {
+                            crate::theme::red()
+                        } else {
+                            crate::theme::blue()
+                        })
+                        .min_size(egui::vec2(130.0, 28.0));
+                if ui.add(record_button).clicked() {
                     if recording {
                         self.recorder_started_at = None;
                         if let Some(recorder) = self.recorder.take() {

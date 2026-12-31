@@ -105,7 +105,12 @@ pub(crate) fn apply(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, BORDER);
 
     visuals.widgets.inactive.corner_radius = radius;
-    visuals.widgets.inactive.bg_fill = egui::Color32::WHITE;
+    // Slider rails paint with bg_fill — NOT weak_bg_fill (egui slider.rs
+    // paints the rail from widgets.inactive.bg_fill): white here is why
+    // the rail was invisible on white cards through two color-only fix
+    // attempts. The gray-blue doubles as the secondary-button fill,
+    // which is the Zoom look anyway.
+    visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(223, 227, 234);
     visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_rgb(223, 227, 234);
     visuals.widgets.inactive.bg_stroke =
         egui::Stroke::new(1.0, egui::Color32::from_rgb(178, 186, 199));

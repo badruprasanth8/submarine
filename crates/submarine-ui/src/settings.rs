@@ -41,6 +41,7 @@ impl IsolationMode {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Settings {
     pub(crate) profile: Profile,
     pub(crate) mode: IsolationMode,

@@ -90,11 +90,14 @@ impl crate::SubmarineApp {
                     egui::Color32::TRANSPARENT
                 })
                 .stroke(egui::Stroke::new(
-                    1.0f32,
+                    1.5f32,
                     if hovering {
                         crate::theme::blue()
                     } else {
-                        crate::theme::border()
+                        // Stronger than the hairline card border — the zone
+                        // must read as a target even before anything hovers
+                        // (validation-pass nit: nearly invisible in light).
+                        crate::theme::neutral_meter()
                     },
                 ))
                 .corner_radius(egui::CornerRadius::same(10))

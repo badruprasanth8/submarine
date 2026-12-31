@@ -90,11 +90,14 @@ impl crate::SubmarineApp {
                     egui::Color32::TRANSPARENT
                 })
                 .stroke(egui::Stroke::new(
-                    1.0f32,
+                    1.5f32,
                     if hovering {
                         crate::theme::blue()
                     } else {
-                        crate::theme::border()
+                        // Stronger than the hairline card border — the zone
+                        // must read as a target even before anything hovers
+                        // (validation-pass nit: nearly invisible in light).
+                        crate::theme::neutral_meter()
                     },
                 ))
                 .corner_radius(egui::CornerRadius::same(10))
@@ -107,7 +110,7 @@ impl crate::SubmarineApp {
                             egui::RichText::new(if hovering {
                                 "drop it — we take it from here"
                             } else {
-                                "drop a recording here"
+                                "drop a recording here — or click to browse"
                             })
                             .size(13.0)
                             .color(if hovering {
@@ -124,7 +127,9 @@ impl crate::SubmarineApp {
                         );
                     });
                 })
-                .response;
+                .response
+                .interact(egui::Sense::click());
+            let zone_clicked = enrolled && _zone.clicked();
             let dropped_files = ui.ctx().input(|i| i.raw.dropped_files.clone());
             if let Some(file) = dropped_files.into_iter().next() {
                 if let Some(path) = file.path {
@@ -144,7 +149,7 @@ impl crate::SubmarineApp {
                 }
             }
             ui.add_space(4.0);
-            if ui
+            let button_clicked = ui
                 .add_enabled(
                     enrolled,
                     egui::Button::new(
@@ -157,8 +162,8 @@ impl crate::SubmarineApp {
                 } else {
                     "enroll your voice first — studio uses your voiceprint"
                 })
-                .clicked()
-            {
+                .clicked();
+            if zone_clicked || button_clicked {
                 self.studio_status.clear();
                 let paths = enrollment_members()
                     .into_iter()

@@ -148,22 +148,21 @@ impl crate::SubmarineApp {
             // Raw input in grey-blue, isolated output in green — the
             // before/after contrast is the visible proof of cleaning the
             // whole category's main screens are built around.
-            ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(112.0, 16.0), |ui| {
-                    ui.label(egui::RichText::new("raw microphone").small());
-                });
-                // -60..0 dBFS spans digital silence to full scale.
-                let level = self
-                    .engine_input_dbfs
-                    .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
-                    .unwrap_or(0.0);
-                crate::widgets::level_bar_tinted(
-                    ui,
-                    &mut self.engine_meter_level,
-                    level,
-                    crate::theme::neutral_meter(),
-                );
-            });
+            // Grid, not nested horizontals: allocate_ui hands the child a
+            // minimum, not a fixed width, so the bars drifted ~10px apart
+            // (E2E-measured defect). Grid columns share edges by
+            // construction.
+            let input_level = self
+                .engine_input_dbfs
+                .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+                .unwrap_or(0.0);
+            crate::widgets::meter_row(
+                ui,
+                "raw microphone",
+                &mut self.engine_meter_level,
+                input_level,
+                crate::theme::neutral_meter(),
+            );
             // The mid-call version of the enrollment proximity guidance:
             // enrollment happens once, but mic position is decided every
             // day — laptop vs headset, headset slipped back, wrong input
@@ -203,16 +202,17 @@ impl crate::SubmarineApp {
             }
             // Output is the proof the pipeline is rendering, not just
             // hearing: input can move while inference silently stalls.
-            ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(112.0, 16.0), |ui| {
-                    ui.label(egui::RichText::new("meetings hear").small());
-                });
-                let level = self
-                    .engine_output_dbfs
-                    .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
-                    .unwrap_or(0.0);
-                level_bar(ui, &mut self.engine_output_meter_level, level);
-            });
+            let output_level = self
+                .engine_output_dbfs
+                .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+                .unwrap_or(0.0);
+            crate::widgets::meter_row(
+                ui,
+                "meetings hear",
+                &mut self.engine_output_meter_level,
+                output_level,
+                crate::theme::green(),
+            );
             // Live processing load — visible performance honesty: when this
             // approaches 100% the machine cannot keep up and audio glitches.
             if let Some(load) = self.engine_load_pct {

@@ -49,6 +49,9 @@ jobs:
     # leg blocked publishing of every platform including x64. Revisit when
     # libdf upgrades its tract/ndarray pair.
     runs-on: ${{ matrix.os }}
+    # macOS cargo builds with a cold cache run close to 15 minutes — the
+    # observed eviction window twice. Give every leg explicit headroom.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

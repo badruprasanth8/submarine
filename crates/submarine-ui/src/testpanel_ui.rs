@@ -130,7 +130,17 @@ impl crate::SubmarineApp {
                     if ui.button(original_label).clicked() {
                         self.play_test_side(true);
                     }
-                    if ui.button(isolated_label).clicked() {
+                    // The isolated playback is the proof-of-value click —
+                    // the reason this panel exists — so it carries the fill.
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(isolated_label).color(egui::Color32::WHITE),
+                            )
+                            .fill(crate::theme::blue()),
+                        )
+                        .clicked()
+                    {
                         self.play_test_side(false);
                     }
                     if ui.button("record again").clicked() {

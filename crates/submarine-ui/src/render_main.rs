@@ -178,11 +178,8 @@ impl crate::SubmarineApp {
         // it there rather than offer a control that does nothing.
         if self.settings.mode != IsolationMode::GroupNoFilter {
             let mut strength = self.settings.strength;
-            let slider = ui.add(
-                egui::Slider::new(&mut strength, 30..=100)
-                    .text("isolation strength %")
-                    .suffix('%'),
-            );
+            ui.label(crate::theme::secondary("Isolation strength"));
+            let slider = ui.add(egui::Slider::new(&mut strength, 30..=100).suffix('%'));
             if strength != self.settings.strength {
                 self.settings.strength = strength;
                 self.strength_drag_dirty = true;
@@ -326,16 +323,19 @@ impl crate::SubmarineApp {
             }
         });
         ui.label(crate::theme::secondary("Engine log"));
-        // One label for the whole log rather than a row per line: the
-        // per-line version painted clipped glyph fragments over the first
-        // row where the stuck-to-bottom scroll position cut through a
-        // line (E2E visual defect).
-        egui::ScrollArea::vertical()
-            .max_height(220.0)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                ui.monospace(self.engine_log.join("\n"));
-            });
+        // The visible tail is what matters — Copy diagnostics carries the
+        // full history. No scroll widget: the stuck-to-bottom scroll offset
+        // repeatedly half-clipped the first row (E2E visual defect, twice).
+        let tail: Vec<&str> = self
+            .engine_log
+            .iter()
+            .rev()
+            .take(12)
+            .map(String::as_str)
+            .collect();
+        let mut tail = tail;
+        tail.reverse();
+        ui.monospace(tail.join("\n"));
     }
 }
 

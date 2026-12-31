@@ -44,6 +44,42 @@ pub(crate) fn level_bar_tinted(
     }
 }
 
+/// Circular progress for jobs: same scan-progress grammar as the hero and
+/// the enrollment recording ring — one shape language for "work happening"
+/// everywhere in the product. `center` is the small text inside the ring.
+pub(crate) fn progress_ring(ui: &mut egui::Ui, fraction: f32, center: &str) {
+    let diameter = 64.0f32;
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::hover());
+    let center_pt = rect.center();
+    let radius = diameter / 2.0 - 6.0;
+    ui.painter().circle_stroke(
+        center_pt,
+        radius,
+        egui::Stroke::new(4.0f32, crate::theme::meter_track()),
+    );
+    let fraction = fraction.clamp(0.0, 1.0);
+    if fraction > 0.005 {
+        let mut points = Vec::new();
+        let sweep = fraction * std::f32::consts::TAU;
+        let steps = (sweep / 0.1).ceil().max(2.0) as usize;
+        for i in 0..=steps {
+            let angle = -std::f32::consts::FRAC_PI_2 + sweep * (i as f32 / steps as f32);
+            points.push(center_pt + egui::vec2(angle.cos() * radius, angle.sin() * radius));
+        }
+        ui.painter().add(egui::Shape::line(
+            points,
+            egui::Stroke::new(4.0f32, crate::theme::blue()),
+        ));
+    }
+    ui.painter().text(
+        center_pt,
+        egui::Align2::CENTER_CENTER,
+        center,
+        egui::FontId::proportional(11.0),
+        crate::theme::text_secondary(),
+    );
+}
+
 /// A subtle section card: barely-lighter fill, rounded corners, breathing
 /// room inside. Grouping the panel into cards is what makes the sections
 /// scannable at a glance instead of one long undifferentiated list —

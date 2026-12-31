@@ -56,16 +56,23 @@ impl crate::SubmarineApp {
             } else {
                 0.0
             };
-            ui.add(egui::ProgressBar::new(fraction).show_percentage());
-            ui.label(
-                egui::RichText::new(if total == 0 {
-                    "loading the voice model…".to_string()
-                } else {
-                    format!("cleaning — {done} of {total} chunks")
-                })
-                .small()
-                .color(crate::theme::text_secondary()),
-            );
+            ui.horizontal(|ui| {
+                crate::widgets::progress_ring(
+                    ui,
+                    fraction,
+                    &format!("{}%", (fraction * 100.0) as u32),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(if total == 0 {
+                        "loading the voice model…".to_string()
+                    } else {
+                        format!("cleaning — {done} of {total} chunks")
+                    })
+                    .small()
+                    .color(crate::theme::text_secondary()),
+                );
+            });
             // The bar only moves when frames repaint.
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(200));

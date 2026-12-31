@@ -39,6 +39,10 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\Submarine\Submarine.lnk" "$INSTDIR\submarine-ui.exe" "" "$INSTDIR\submarine.ico" 0
   CreateShortcut "$SMPROGRAMS\Submarine\Uninstall.lnk" "$INSTDIR\uninstall.exe"
 
+  ; desktop shortcut — the discoverable launch point non-technical users
+  ; look for first; start-menu entries alone get lost
+  CreateShortcut "$DESKTOP\Submarine.lnk" "$INSTDIR\submarine-ui.exe" "" "$INSTDIR\submarine.ico" 0
+
   ; per-user uninstall registration so the app appears in Windows Settings
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Submarine" "DisplayName" "Submarine"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Submarine" "DisplayVersion" "${VERSION}"
@@ -54,5 +58,6 @@ Section "Uninstall"
   RMDir /r "$INSTDIR"
   Delete "$SMPROGRAMS\Submarine\*.lnk"
   RMDir "$SMPROGRAMS\Submarine"
+  Delete "$DESKTOP\Submarine.lnk"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Submarine"
 SectionEnd

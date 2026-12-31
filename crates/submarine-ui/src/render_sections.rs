@@ -163,8 +163,16 @@ impl crate::SubmarineApp {
             ("Discord", "Settings > Voice & Video > Input Device"),
         ] {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(app).strong().small());
-                ui.label(egui::RichText::new(path).small().weak());
+                // Fixed-width name column: ragged left edges read as
+                // unfinished, aligned columns read as a settings page.
+                ui.allocate_ui(egui::vec2(105.0, 16.0), |ui| {
+                    ui.label(egui::RichText::new(app).strong().small());
+                });
+                ui.label(
+                    egui::RichText::new(path)
+                        .small()
+                        .color(crate::theme::text_secondary()),
+                );
             });
         }
     }

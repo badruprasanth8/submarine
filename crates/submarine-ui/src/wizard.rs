@@ -311,7 +311,9 @@ impl crate::SubmarineApp {
                     self.wizard_step = None;
                     self.start_engine();
                 }
-                if Self::primary_button(ui, "Finish").clicked() {
+                // The quiet exit is secondary chrome, not a second primary
+                // action — two filled blue buttons read as a coin flip.
+                if ui.button("Finish without starting").clicked() {
                     self.wizard_step = None;
                 }
             }

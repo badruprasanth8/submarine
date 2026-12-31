@@ -55,36 +55,44 @@ impl crate::SubmarineApp {
         ui.add_space(12.0);
         match step {
             0 => {
-                // The product glyph as the welcome visual — first contact
-                // should look like a product, not a form. Breathing gently:
-                // the motion grammar that runs through the whole app.
-                {
-                    let now = std::time::Instant::now();
-                    let phase = crate::anim::breathe(now, self.anim_epoch, 3.2);
-                    crate::widgets::hero_ring(
-                        ui,
-                        crate::widgets::HeroMode::Active,
-                        phase,
-                        0.0,
-                        "Submarine",
-                        "your voice, isolated",
+                ui.add_space(40.0);
+                ui.vertical_centered(|ui| {
+                    // The product glyph as the welcome visual — first contact
+                    // should look like a product, not a form. Breathing gently:
+                    // the motion grammar that runs through the whole app.
+                    {
+                        let now = std::time::Instant::now();
+                        let phase = crate::anim::breathe(now, self.anim_epoch, 3.2);
+                        crate::widgets::hero_ring(
+                            ui,
+                            crate::widgets::HeroMode::Active,
+                            phase,
+                            0.0,
+                            "Submarine",
+                            "your voice, isolated",
+                        );
+                    }
+                    ui.add_space(12.0);
+                    ui.label(
+                        "Submarine isolates your voice from office noise and other \
+                         people's voices in real time, and gives meeting apps \
+                         a clean virtual microphone.",
                     );
-                }
-                ui.add_space(8.0);
-                ui.label(
-                    "Submarine isolates your voice from office noise and other \
-                     people's voices in real time, and gives meeting apps a clean \
-                     virtual microphone.",
-                );
-                ui.add_space(8.0);
-                ui.label("Setup takes about a minute.");
-                ui.add_space(16.0);
-                if Self::primary_button(ui, "Get started").clicked() {
-                    self.wizard_step = Some(1);
-                }
-                if ui.button("Skip setup").clicked() {
-                    self.wizard_step = None;
-                }
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Setup takes about a minute.")
+                            .small()
+                            .color(crate::theme::text_secondary()),
+                    );
+                    ui.add_space(20.0);
+                    if Self::primary_button(ui, "Get started").clicked() {
+                        self.wizard_step = Some(1);
+                    }
+                    ui.add_space(4.0);
+                    if ui.button("Skip setup").clicked() {
+                        self.wizard_step = None;
+                    }
+                });
             }
             1 => {
                 ui.label("Pick the microphone you use for calls:");

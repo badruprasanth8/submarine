@@ -16,10 +16,12 @@ impl crate::SubmarineApp {
         let state = self.device_state.as_str();
         let running =
             self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
-        // Honesty gate: in voiceprint modes the engine without any enrolled
-        // voice is running noise suppression at best — it cannot isolate
-        // anyone. Claiming "your voice is protected" then would be the exact
-        // marketing-over-truth pattern the trust surface disavows.
+        // Honesty gate, updated for enrollment-free operation: without an
+        // explicit voiceprint the engine runs auto-enrollment — noise
+        // suppression immediately, voice isolation once it has learned the
+        // dominant voice. The middle state is honest about being a
+        // learning phase, not full protection, and still points at explicit
+        // enrollment because its measured isolation is stronger.
         let voiceprint_missing = matches!(
             self.settings.mode,
             crate::settings::IsolationMode::Individual | crate::settings::IsolationMode::Group
@@ -27,8 +29,8 @@ impl crate::SubmarineApp {
         let (mode, title, subtitle) = if state == "active" && voiceprint_missing {
             (
                 crate::widgets::HeroMode::Transition,
-                "No voiceprint",
-                "enroll your voice in the Voice tab — nothing is isolated yet",
+                "Learning your voice",
+                "talk normally — isolation engages automatically; enrolling in the Voice tab is stronger still",
             )
         } else if state == "active" {
             (

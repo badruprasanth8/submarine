@@ -414,7 +414,20 @@ pub(crate) fn resample_linear(samples: &[f32], from_rate: usize, to_rate: usize)
 
 pub(crate) fn enrollment_argument(mode: IsolationMode, device: Option<&str>) -> PathBuf {
     match mode {
-        IsolationMode::Individual => enrollment_path_for(device),
+        IsolationMode::Individual => {
+            let path = enrollment_path_for(device);
+            // Enrollment-free fallback: with no voiceprint on disk the
+            // engine runs in "auto" mode — denoise from the first frame
+            // while it learns the dominant voice live and hot-installs
+            // isolation. Explicit enrollment still wins when present:
+            // measured interferer rejection is far stronger for a clean
+            // enrollment (docs/auto-enrollment.md).
+            if path.exists() {
+                path
+            } else {
+                PathBuf::from("auto")
+            }
+        }
         IsolationMode::GroupNoFilter => PathBuf::from("passthrough"),
         IsolationMode::Group => {
             // Every member is conditional, the primary included: users can

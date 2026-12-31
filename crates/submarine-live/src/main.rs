@@ -300,7 +300,10 @@ fn main() -> Result<()> {
     // enrollment-tensor averaging is not viable.
     // "passthrough" is the group-no-filter mode: spectral noise suppression, no voice filtering.
     let passthrough = enrollment_path == "passthrough";
-    let enrollment_paths: Vec<&str> = if passthrough {
+    // "auto" is enrollment-free operation: no voiceprint file needed — the
+    // worker learns the dominant voice live and hot-installs isolation.
+    let auto_enroll = enrollment_path == "auto";
+    let enrollment_paths: Vec<&str> = if passthrough || auto_enroll {
         Vec::new()
     } else {
         enrollment_path.split(',').collect()
@@ -368,10 +371,15 @@ fn main() -> Result<()> {
     // without enrollment, so passthrough audio goes through classical
     // spectral suppression at the microphone's native rate instead of the
     // raw feed the mode shipped with.
+    // Auto-enroll runs the worker at the model's 16 kHz rate even before
+    // the voiceprint exists, so its pre-enrollment denoise path is tuned
+    // for that rate, unlike passthrough's native-rate chain.
     let denoise = if passthrough {
         Some(submarine_core::denoise::SpectralNoiseSuppressor::new(
             input_rate,
         ))
+    } else if auto_enroll {
+        Some(submarine_core::denoise::SpectralNoiseSuppressor::new(16000))
     } else {
         None
     };
@@ -411,6 +419,7 @@ fn main() -> Result<()> {
         already_lightest,
         output_capacity,
         bluetooth_detected,
+        auto_enroll,
         input_rx,
         output_tx,
         monitor: monitor_tx,

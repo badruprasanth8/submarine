@@ -206,6 +206,15 @@ pub(crate) fn apply(ctx: &egui::Context) {
 
 /// Section heading in the semibold face — `RichText::strong` cannot reach
 /// it because egui picks the first font in the family list per glyph.
+/// Section labels inside cards: smaller and quieter than headings so the
+/// eye reads the group structure without a wall of same-weight text.
+pub(crate) fn subheading(text: &str) -> egui::RichText {
+    egui::RichText::new(text)
+        .size(12.5)
+        .strong()
+        .color(text_secondary())
+}
+
 pub(crate) fn heading(text: &str) -> egui::RichText {
     egui::RichText::new(text)
         .font(egui::FontId::new(

@@ -272,6 +272,7 @@ impl crate::SubmarineApp {
     fn render_settings_card(&mut self, ui: &mut egui::Ui) {
         ui.label(crate::theme::heading("Settings"));
         ui.add_space(4.0);
+        ui.label(crate::theme::subheading("Startup"));
         if ui
             .checkbox(
                 &mut self.settings.start_with_computer,
@@ -301,6 +302,8 @@ impl crate::SubmarineApp {
         {
             self.settings.save();
         }
+        ui.add_space(6.0);
+        ui.label(crate::theme::subheading("Voice"));
         if ui
             .checkbox(&mut self.settings.enrichment, "Voice enrichment")
             .on_hover_text("high-pass, presence EQ and compressor on the isolated voice")
@@ -311,17 +314,6 @@ impl crate::SubmarineApp {
         // Live theme switch: re-running apply() rebuilds fonts+style
         // idempotently and the very next frame renders in the new mode —
         // the most visible piece of the consumer-product polish grammar.
-        if ui
-            .checkbox(&mut self.settings.dark_mode, "Dark theme")
-            .on_hover_text(
-                "the deep-surface look with glowing status colors — switches live, no restart",
-            )
-            .changed()
-        {
-            crate::theme::set_dark_mode(self.settings.dark_mode);
-            crate::theme::apply(ui.ctx());
-            self.settings.save();
-        }
         if ui
             .checkbox(&mut self.settings.neural_cleanup, "Extra voice cleanup (neural)")
             .on_hover_text(
@@ -342,6 +334,20 @@ impl crate::SubmarineApp {
             .changed()
         {
             self.engine_setting_changed();
+        }
+
+        ui.add_space(6.0);
+        ui.label(crate::theme::subheading("Appearance"));
+        if ui
+            .checkbox(&mut self.settings.dark_mode, "Dark theme")
+            .on_hover_text(
+                "the deep-surface look with glowing status colors — switches live, no restart",
+            )
+            .changed()
+        {
+            crate::theme::set_dark_mode(self.settings.dark_mode);
+            crate::theme::apply(ui.ctx());
+            self.settings.save();
         }
 
         ui.add_space(8.0);

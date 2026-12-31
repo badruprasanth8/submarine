@@ -152,7 +152,7 @@ pub(crate) fn apply(ctx: &egui::Context) {
     visuals.selection.bg_fill = blue().gamma_multiply(0.5);
     visuals.selection.stroke = egui::Stroke::new(1.0f32, blue());
 
-    let radius = egui::CornerRadius::same(6);
+    let radius = egui::CornerRadius::same(4);
     visuals.widgets.noninteractive.corner_radius = radius;
     visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0f32, text_primary());
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0f32, border());

@@ -186,7 +186,18 @@ impl crate::SubmarineApp {
                         let active =
                             self.studio_playing && self.studio_playing_original == source_original;
                         let label = if active { "stop playback" } else { label_idle };
-                        if ui.button(label).clicked() {
+                        // The cleaned playback is the payoff — the proof-of-
+                        // value click — so it carries the primary fill while
+                        // the original stays secondary chrome.
+                        let button = if source_original {
+                            egui::Button::new(label)
+                        } else {
+                            egui::Button::new(
+                                egui::RichText::new(label).color(egui::Color32::WHITE),
+                            )
+                            .fill(crate::theme::blue())
+                        };
+                        if ui.add(button).clicked() {
                             if self.studio_playing {
                                 self.playback = None;
                                 self.studio_playing = false;

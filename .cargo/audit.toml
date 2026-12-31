@@ -1,0 +1,12 @@
+[advisories]
+# RUSTSEC-2026-0217: integer overflow in tract-nnef's NNEF tensor parser.
+# Not exploitable in Submarine: the vulnerable code path is the NNEF
+# format parser, and libdf loads DeepFilterNet exclusively as ONNX
+# (tract-onnx) from model bytes embedded in the binary at build time —
+# no user-controlled input ever reaches an NNEF parse. The proper fix
+# (tract >= 0.21.16) is blocked upstream: libdf requires ndarray 0.15
+# while fixed tract moved to ndarray 0.16. Revisit when
+# Rikorose/DeepFilterNet upgrades its tract/ndarray pair.
+ignore = [
+    "RUSTSEC-2026-0217",
+]

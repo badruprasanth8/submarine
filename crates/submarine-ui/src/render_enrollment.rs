@@ -103,6 +103,8 @@ impl crate::SubmarineApp {
                                     );
                                     let voice_to_room =
                                         enrollment_voice_to_room_db(&recorded, source_rate);
+                                    self.enrollment_saved_at =
+                                        Some(std::time::Instant::now());
                                     crate::enrollment::write_quality_sidecar(
                                         &target,
                                         &crate::enrollment::EnrollmentQuality {
@@ -155,6 +157,18 @@ impl crate::SubmarineApp {
             }
             ui.label(&self.enrollment_status);
         });
+        // The conversion moment payoff: enrollment succeeding is the point
+        // the product starts working for this user — it earns the two
+        // seconds of celebration every security product spends on a scan.
+        if let Some(saved_at) = self.enrollment_saved_at {
+            let t = saved_at.elapsed().as_secs_f32();
+            if crate::widgets::success_check(ui, t) {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(66));
+            } else {
+                self.enrollment_saved_at = None;
+            }
+        }
         self.render_meter(ui);
 
         // Group member management: enrolled voices are biometric data the

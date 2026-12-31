@@ -19,6 +19,7 @@ submarine-core = { path = "../submarine-core" }
 rfd = "0.15"
 symphonia = { version = "0.5", features = ["all"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
+notify-rust = "4"
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = "2"

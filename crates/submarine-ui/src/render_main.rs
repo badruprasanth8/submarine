@@ -384,39 +384,63 @@ impl crate::SubmarineApp {
                 }
             }
         });
-        ui.label(crate::theme::secondary("Engine log"));
-        // The visible tail is what matters — Copy diagnostics carries the
-        // full history. No scroll widget: the stuck-to-bottom scroll offset
-        // repeatedly half-clipped the first row (E2E visual defect, twice).
-        let tail: Vec<&str> = self
-            .engine_log
-            .iter()
-            .rev()
-            .take(12)
-            .map(String::as_str)
-            .collect();
-        let mut tail = tail;
-        tail.reverse();
-        // Line-level color coding: in a support conversation the user is
-        // usually staring at this log for the first time, and "which line
-        // matters" should be answered by the rendering, not by reading
-        // twelve monochrome rows.
-        for line in tail {
-            let lower = line.to_lowercase();
-            let color =
-                if lower.contains("fail") || lower.contains("error") || lower.contains("giving up")
-                {
-                    crate::theme::red()
-                } else if lower.contains("warn")
-                    || lower.contains("restart")
-                    || lower.contains("overload")
-                {
-                    crate::theme::amber()
-                } else {
-                    crate::theme::text_secondary()
-                };
-            ui.label(egui::RichText::new(line).monospace().small().color(color));
-        }
+        // The log is support evidence, not a primary surface — collapsed by
+        // default so the settings card stays calm, expanded when something
+        // is actually wrong (the failure guidance block above already points
+        // here). The visible tail is what matters — Copy diagnostics carries
+        // the full history. No scroll widget: the stuck-to-bottom scroll
+        // offset repeatedly half-clipped the first row (E2E visual defect,
+        // twice).
+        egui::CollapsingHeader::new(crate::theme::secondary("Engine log"))
+            .default_open(false)
+            .show(ui, |ui| {
+                let tail: Vec<&str> = self
+                    .engine_log
+                    .iter()
+                    .rev()
+                    .take(12)
+                    .map(String::as_str)
+                    .collect();
+                let mut tail = tail;
+                tail.reverse();
+                // Line-level color coding: in a support conversation the user
+                // is usually staring at this log for the first time, and
+                // "which line matters" should be answered by the rendering,
+                // not by reading twelve monochrome rows.
+                for line in tail {
+                    let lower = line.to_lowercase();
+                    let color = if lower.contains("fail")
+                        || lower.contains("error")
+                        || lower.contains("giving up")
+                    {
+                        crate::theme::red()
+                    } else if lower.contains("warn")
+                        || lower.contains("restart")
+                        || lower.contains("overload")
+                    {
+                        crate::theme::amber()
+                    } else {
+                        crate::theme::text_secondary()
+                    };
+                    ui.label(egui::RichText::new(line).monospace().small().color(color));
+                }
+            });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Submarine {}",
+                    option_env!("SUBMARINE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+                ))
+                .small()
+                .color(crate::theme::text_secondary()),
+            );
+            ui.label(
+                egui::RichText::new("— free and open source, no account, no telemetry")
+                    .small()
+                    .color(crate::theme::text_secondary()),
+            );
+        });
     }
 }
 

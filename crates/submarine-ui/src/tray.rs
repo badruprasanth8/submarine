@@ -116,6 +116,19 @@ impl ksni::Tray for SubmarineTray {
             .map(|s| (s.engine_running, s.window_visible))
             .unwrap_or((false, true));
         vec![
+            // Status first — the consumer-security tray grammar: one glance
+            // at the menu answers "am I protected" before any action item.
+            MenuItem::Standard(StandardItem {
+                label: if running {
+                    "Isolating — your voice is protected".into()
+                } else {
+                    "Off — the engine is not running".into()
+                },
+                enabled: false,
+                activate: Box::new(|_: &mut Self, _| {}),
+                ..Default::default()
+            }),
+            MenuItem::Separator,
             MenuItem::Standard(StandardItem {
                 label: if visible {
                     "Hide window".into()

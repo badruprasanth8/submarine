@@ -124,6 +124,10 @@ struct SubmarineApp {
     pub(crate) driver_install_msg: String,
     pub(crate) enrollment_status: String,
     pub(crate) recorder: Option<Capture>,
+    pub(crate) enrollment_saved_at: Option<std::time::Instant>,
+    pub(crate) studio_finished_at: Option<std::time::Instant>,
+    pub(crate) room_competing_since: Option<std::time::Instant>,
+    pub(crate) room_warned_at: Option<std::time::Instant>,
     /// Input device the active recording was started with. Captured at
     /// recording start because the take belongs to that microphone even if
     /// the user changes the picker mid-take — saving under the newly
@@ -218,6 +222,10 @@ impl SubmarineApp {
                 "not enrolled — record at least 3 s of your voice".to_string()
             },
             recorder: None,
+            enrollment_saved_at: None,
+            studio_finished_at: None,
+            room_competing_since: None,
+            room_warned_at: None,
             recording_device: None,
             meter_level: 0.0,
             restart_attempts: 0,

@@ -149,7 +149,7 @@ impl crate::SubmarineApp {
             // before/after contrast is the visible proof of cleaning the
             // whole category's main screens are built around.
             ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(96.0, 16.0), |ui| {
+                ui.allocate_ui(egui::vec2(112.0, 16.0), |ui| {
                     ui.label(egui::RichText::new("raw microphone").small());
                 });
                 // -60..0 dBFS spans digital silence to full scale.
@@ -178,12 +178,33 @@ impl crate::SubmarineApp {
                         .small()
                         .color(crate::theme::red()),
                     );
+                    // The proactive version: nobody watches the app during
+                    // the call itself. When the room wins continuously for
+                    // 20 seconds the desktop gets one notification — then
+                    // silence for ten minutes, because a product that nags
+                    // is a product that gets uninstalled.
+                    let now = std::time::Instant::now();
+                    let since = self.room_competing_since.get_or_insert(now);
+                    let cooled = self
+                        .room_warned_at
+                        .map(|at| at.elapsed() > std::time::Duration::from_secs(600))
+                        .unwrap_or(true);
+                    if since.elapsed() > std::time::Duration::from_secs(20) && cooled {
+                        let _ = notify_rust::Notification::new()
+                            .summary("Submarine — the room is competing with your voice")
+                            .body("Move the microphone closer to your mouth — distance is the whole game.")
+                            .show();
+                        self.room_warned_at = Some(now);
+                        self.room_competing_since = None;
+                    }
+                } else {
+                    self.room_competing_since = None;
                 }
             }
             // Output is the proof the pipeline is rendering, not just
             // hearing: input can move while inference silently stalls.
             ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(96.0, 16.0), |ui| {
+                ui.allocate_ui(egui::vec2(112.0, 16.0), |ui| {
                     ui.label(egui::RichText::new("meetings hear").small());
                 });
                 let level = self

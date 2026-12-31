@@ -200,7 +200,21 @@ impl crate::SubmarineApp {
                                 "fair" => crate::theme::amber(),
                                 _ => crate::theme::red(),
                             };
-                            ui.label(egui::RichText::new(grade).small().color(color))
+                            // A filled pill, not colored text — scanline
+                            // grammar: the eye finds the shape before it
+                            // reads the word.
+                            egui::Frame::new()
+                                .fill(color)
+                                .corner_radius(egui::CornerRadius::same(8))
+                                .inner_margin(egui::Margin::symmetric(7, 2))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new(grade)
+                                            .small()
+                                            .color(egui::Color32::WHITE),
+                                    );
+                                })
+                                .response
                                 .on_hover_text(format!(
                                     "noise floor {:.0} dB, voice-to-room {:.0} dB — measured when recorded",
                                     quality.noise_floor_db, quality.voice_to_room_db

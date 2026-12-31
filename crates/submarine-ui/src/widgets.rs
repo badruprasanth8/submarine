@@ -8,6 +8,30 @@ pub(crate) fn level_bar(ui: &mut egui::Ui, displayed: &mut f32, peak: f32) {
     level_bar_tinted(ui, displayed, peak, crate::theme::green());
 }
 
+/// A meter row: hard-fixed-width label column, then the bar. The label
+/// rect is allocated exactly — allocate_ui hands children a minimum
+/// rather than a fixed width, which let the two meter rows drift ~10px
+/// apart (E2E-measured visual defect).
+pub(crate) fn meter_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    displayed: &mut f32,
+    peak: f32,
+    tint: egui::Color32,
+) {
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(104.0, 16.0), egui::Sense::hover());
+        ui.painter().text(
+            rect.left_center(),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.5),
+            crate::theme::text_secondary(),
+        );
+        level_bar_tinted(ui, displayed, peak, tint);
+    });
+}
+
 /// `tint` is the healthy-signal color. Input and output meters use
 /// different tints so the before/after contrast reads at a glance —
 /// the visible proof of cleaning every competitor in this category

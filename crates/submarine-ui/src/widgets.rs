@@ -300,9 +300,12 @@ pub(crate) fn hero_ring(
                 let a = start + sweep * i as f32 / 11.0;
                 points.push(center + egui::vec2(a.cos() * radius, a.sin() * radius));
             }
+            // The segment must BRIGHTEN against the ring, not darken —
+            // gamma 0.35 painted a dark-green arc on a green ring and the
+            // scan was invisible in the light theme (E2E visual defect).
             painter.add(egui::epaint::PathShape::line(
                 points,
-                egui::Stroke::new(6.5, ring_color.gamma_multiply(0.35)),
+                egui::Stroke::new(6.5, ring_color.gamma_multiply(1.6)),
             ));
         }
         HeroMode::Transition => {

@@ -149,7 +149,7 @@ impl crate::SubmarineApp {
             // before/after contrast is the visible proof of cleaning the
             // whole category's main screens are built around.
             ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(96.0, 16.0), |ui| {
+                ui.allocate_ui(egui::vec2(112.0, 16.0), |ui| {
                     ui.label(egui::RichText::new("raw microphone").small());
                 });
                 // -60..0 dBFS spans digital silence to full scale.
@@ -204,7 +204,7 @@ impl crate::SubmarineApp {
             // Output is the proof the pipeline is rendering, not just
             // hearing: input can move while inference silently stalls.
             ui.horizontal(|ui| {
-                ui.allocate_ui(egui::vec2(96.0, 16.0), |ui| {
+                ui.allocate_ui(egui::vec2(112.0, 16.0), |ui| {
                     ui.label(egui::RichText::new("meetings hear").small());
                 });
                 let level = self

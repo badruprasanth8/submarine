@@ -13,6 +13,12 @@ ndarray = "0.17"
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "load-dynamic"] }
 rubato = "5.2"
 rustfft = "6.4"
+deep_filter = { git = "https://github.com/Rikorose/DeepFilterNet.git", default-features = false, features = ["tract", "default-model-ll"], optional = true }
+ndarray15 = { package = "ndarray", version = "0.15", optional = true }
+
+[features]
+default = []
+neural-cleanup = ["dep:deep_filter", "dep:ndarray15"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

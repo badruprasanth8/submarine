@@ -282,6 +282,15 @@ impl crate::SubmarineApp {
         {
             self.settings.save();
         }
+        if ui
+            .checkbox(&mut self.settings.neural_cleanup, "Extra voice cleanup (neural)")
+            .on_hover_text(
+                "second neural stage that mops up residual background voices in loud multi-talker rooms — costs about a fifth of a CPU core",
+            )
+            .changed()
+        {
+            self.engine_setting_changed();
+        }
         // The trust loop: hearing exactly what the meeting hears — live,
         // not a recording — is what convinces first-time users the
         // isolation is real. Engine-side setting, so it needs a restart.

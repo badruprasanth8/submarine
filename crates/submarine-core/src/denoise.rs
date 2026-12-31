@@ -61,6 +61,8 @@ pub struct SpectralNoiseSuppressor {
     fft_size: usize,
     hop: usize,
     bins: usize,
+    alpha: f32,
+    gain_floor: f32,
     /// Test-only bypass: validates the windowing/OLA pipeline without the
     /// noise estimator engaged.
     bypass_gains: bool,
@@ -71,6 +73,13 @@ impl SpectralNoiseSuppressor {
     /// window / 10 ms hop scale with the rate, so full-bandwidth passthrough
     /// keeps its high frequencies instead of being squeezed through 16 kHz.
     pub fn new(sample_rate: u32) -> Self {
+        Self::tuned(sample_rate, ALPHA, GAIN_FLOOR)
+    }
+
+    /// Tuning-experiment constructor: measurement harnesses probe the
+    /// aggressiveness trade-off curve without recompiling constants.
+    /// Production uses `new`, which keeps the shipped defaults.
+    pub fn tuned(sample_rate: u32, alpha: f32, gain_floor: f32) -> Self {
         let fft_size = (sample_rate as usize) / 50; // 20 ms
         let hop = fft_size / 2;
         let bins = fft_size / 2 + 1;
@@ -94,6 +103,8 @@ impl SpectralNoiseSuppressor {
             fft_size,
             hop,
             bins,
+            alpha,
+            gain_floor,
             bypass_gains: false,
         }
     }
@@ -149,11 +160,11 @@ impl SpectralNoiseSuppressor {
         for bin in 0..self.bins {
             let mag = mags[bin];
             let subtraction = if converged[bin] && mag > 1e-10 {
-                1.0 - ALPHA * floors[bin] / mag
+                1.0 - self.alpha * floors[bin] / mag
             } else {
                 1.0
             };
-            let target = subtraction.clamp(GAIN_FLOOR, 1.0);
+            let target = subtraction.clamp(self.gain_floor, 1.0);
             self.gains[bin] += GAIN_SMOOTHING * (target - self.gains[bin]);
             if !self.bypass_gains {
                 self.spectrum[bin] *= self.gains[bin];

@@ -38,6 +38,14 @@ ONNX Runtime is MIT licensed, Copyright Microsoft. The benchmark dynamically loa
 
 Rust crate licenses are checked by `scripts/check-licenses.py` in Linux CI. The current dependency tree uses permissive licenses or license alternatives that permit permissive use; any new or unreviewed license expression fails the check until a human audits it. `Cargo.lock` is committed to make this audit reproducible.
 
+## DeepFilterNet
+
+The optional neural cleanup stage uses DeepFilterNet (https://github.com/Rikorose/DeepFilterNet),
+MIT OR Apache-2.0 licensed, Copyright Hendrik Schroeter, Rikorose and contributors — specifically
+its official Rust runtime (libdf) with the bundled DeepFilterNet3 low-latency model, consumed as a
+git dependency without modification. The runtime's inference backend is tract
+(https://github.com/sonos/tract), MIT OR Apache-2.0, Copyright Sonos and contributors.
+
 ## Hush AI boundary
 
 Hush AI is not a dependency of this repository. It may be studied as a technical reference, but substantial Hush AI code must not be copied into Submarine. Any future exception requires explicit review and license attribution.

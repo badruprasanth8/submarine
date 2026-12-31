@@ -35,6 +35,9 @@ pub(crate) struct WorkerInput {
     /// with the spectrally denoised input — the endpoints are exactly the
     /// product's two existing modes, denoise-only and full isolation.
     pub(crate) strength: f32,
+    /// Neural cleanup second stage (DeepFilterNet). Only wired when the
+    /// output runs at 48 kHz; otherwise the worker logs and skips it.
+    pub(crate) neural_cleanup: bool,
     pub(crate) already_lightest: bool,
     pub(crate) output_capacity: usize,
     pub(crate) bluetooth_detected: bool,
@@ -74,6 +77,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
         mut denoise,
         mut isolation_postfilter,
         strength,
+        neural_cleanup,
         already_lightest,
         output_capacity,
         bluetooth_detected,
@@ -97,11 +101,42 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     let output_frame = (output_rate as usize * output_resample_ms / 1000).max(4);
     let mut output_resampler =
         FixedOutputSincResampler::new(processing_rate, output_rate, output_frame)?;
+    let mut neural_cleanup = if neural_cleanup {
+        if output_rate == submarine_core::neural_cleanup::NEURAL_CLEANUP_RATE {
+            match submarine_core::neural_cleanup::NeuralCleanup::new(30.0) {
+                Ok(cleanup) => {
+                    eprintln!(
+                        "neural_cleanup=on delay_ms={}",
+                        cleanup.delay_samples() * 1000 / output_rate as usize
+                    );
+                    Some(cleanup)
+                }
+                Err(err) => {
+                    eprintln!("warning: neural cleanup unavailable, continuing without: {err}");
+                    None
+                }
+            }
+        } else {
+            eprintln!(
+                "warning: neural cleanup needs a 48 kHz output, got {output_rate} Hz — disabled"
+            );
+            None
+        }
+    } else {
+        None
+    };
+    // With cleanup active the monitor taps the cleaned 48 kHz output —
+    // the monitor promise is hearing exactly what the meeting hears.
+    let monitor_input_rate = if neural_cleanup.is_some() {
+        output_rate
+    } else {
+        processing_rate
+    };
     let mut monitor_resampler = match &monitor {
         Some((_, monitor_rate)) => {
             let monitor_frame = (*monitor_rate as usize * output_resample_ms / 1000).max(4);
             Some(FixedOutputSincResampler::new(
-                processing_rate,
+                monitor_input_rate,
                 *monitor_rate,
                 monitor_frame,
             )?)
@@ -275,6 +310,11 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
             let output_resample_started = Instant::now();
             output_resampler.process(&rendered, &mut rendered_output)?;
             stage_output_resample += output_resample_started.elapsed();
+            if let Some(cleanup) = neural_cleanup.as_mut() {
+                let mut cleaned = Vec::with_capacity(rendered_output.len());
+                cleanup.process(&rendered_output, &mut cleaned)?;
+                rendered_output = cleaned;
+            }
             gain.apply(&mut rendered_output);
             for &sample in &rendered_output {
                 output_sumsq += (sample as f64) * (sample as f64);
@@ -285,7 +325,11 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                 (monitor.as_mut(), monitor_resampler.as_mut())
             {
                 monitor_scratch.clear();
-                monitor_resampler.process(&rendered, &mut monitor_scratch)?;
+                if neural_cleanup.is_some() {
+                    monitor_resampler.process(&rendered_output, &mut monitor_scratch)?;
+                } else {
+                    monitor_resampler.process(&rendered, &mut monitor_scratch)?;
+                }
                 gain.apply(&mut monitor_scratch);
                 push_output(monitor_tx, &monitor_scratch);
             }

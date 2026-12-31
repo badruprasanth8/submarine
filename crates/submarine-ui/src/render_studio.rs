@@ -15,6 +15,7 @@ impl crate::SubmarineApp {
                         self.studio_status = format!("saved {}", output.display());
                         self.studio_input = Some(input);
                         self.studio_output = Some(output);
+                        self.studio_finished_at = Some(std::time::Instant::now());
                     }
                     Err(reason) => {
                         self.studio_status = reason;
@@ -174,6 +175,18 @@ impl crate::SubmarineApp {
                     .small()
                     .color(crate::theme::text_secondary()),
             );
+        }
+        // The scan-complete payoff, same grammar as the enrollment save —
+        // the moment the job finishes is the user's conversion moment for
+        // the whole feature.
+        if let Some(finished_at) = self.studio_finished_at {
+            let t = finished_at.elapsed().as_secs_f32();
+            if crate::widgets::success_check(ui, t) {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(66));
+            } else {
+                self.studio_finished_at = None;
+            }
         }
         // After a successful clean, offer instant playback — hearing the
         // result inside the app is the difference between trusting the

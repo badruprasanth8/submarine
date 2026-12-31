@@ -403,10 +403,25 @@ fn main() -> eframe::Result<()> {
         Some((state, handle)) => (Some(state), Some(handle)),
         None => (None, None),
     };
+    // The brand ring as the window icon — titlebar, taskbar, alt-tab.
+    // Without it every platform shows the generic missing-icon glyph,
+    // which reads as unfinished no matter how polished the content is.
+    let icon = {
+        let bytes = include_bytes!("../assets/icon.png");
+        let decoded = image::load_from_memory(bytes).expect("embedded icon decodes");
+        let rgba = decoded.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        egui::IconData {
+            rgba: rgba.into_raw(),
+            width,
+            height,
+        }
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([560.0, 720.0])
-            .with_title("Submarine"),
+            .with_title("Submarine")
+            .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };
     eframe::run_native(

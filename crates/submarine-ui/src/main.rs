@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use eframe::egui;
 
+mod anim;
 mod autostart;
 mod capture;
 mod devices_ui;
@@ -85,6 +86,12 @@ struct SubmarineApp {
     pub(crate) studio_playing_original: bool,
     pub(crate) strength_drag_dirty: bool,
     pub(crate) active_tab: crate::widgets::Tab,
+    /// Animation clock epoch — all motion is a pure function of time
+    /// since this instant, so animations never drift with frame rate.
+    pub(crate) anim_epoch: std::time::Instant,
+    /// Tab switch tracking for the content fade-in transition.
+    pub(crate) last_tab: crate::widgets::Tab,
+    pub(crate) tab_switched_at: std::time::Instant,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
@@ -186,6 +193,9 @@ impl SubmarineApp {
             studio_playing_original: false,
             strength_drag_dirty: false,
             active_tab: crate::widgets::Tab::Home,
+            anim_epoch: std::time::Instant::now(),
+            last_tab: crate::widgets::Tab::Home,
+            tab_switched_at: std::time::Instant::now(),
             engine_input_dbfs: None,
             engine_voice_to_room_db: None,
             engine_load_pct: None,

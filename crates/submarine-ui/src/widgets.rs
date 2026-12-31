@@ -146,3 +146,116 @@ pub(crate) fn tab_bar(ui: &mut egui::Ui, active: &mut Tab) {
     ui.painter().rect_filled(rect, 0.0, crate::theme::BORDER);
     ui.add_space(10.0);
 }
+
+/// The Avira-grade hero: one big glanceable answer to "is my voice
+/// protected right now". A circular status ring — breathing gently while
+/// the engine isolates, spinning amber while it transitions, static and
+/// dim when off. Voice-reactive: live input level brightens the ring so
+/// the user literally sees their voice reach the pipeline.
+///
+/// `mode` selects the motion grammar; `intensity` 0..1 is the live
+/// voice level; `phase` 0..1 drives rotation/breathing — callers compute
+/// it from the animation clock so the ring is a pure function of time.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum HeroMode {
+    Active,
+    Transition,
+    Off,
+    Error,
+}
+
+pub(crate) fn hero_ring(
+    ui: &mut egui::Ui,
+    mode: HeroMode,
+    phase: f32,
+    intensity: f32,
+    title: &str,
+    subtitle: &str,
+) {
+    let diameter = 168.0f32;
+    let width = ui.available_width();
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(width, diameter + 46.0), egui::Sense::hover());
+    let center = egui::pos2(rect.center().x, rect.top() + diameter / 2.0 + 4.0);
+    let radius = diameter / 2.0 - 10.0;
+    let painter = ui.painter();
+
+    let ring_color = match mode {
+        HeroMode::Active => crate::theme::GREEN,
+        HeroMode::Transition => crate::theme::AMBER,
+        HeroMode::Off => crate::theme::NEUTRAL_METER,
+        HeroMode::Error => crate::theme::RED,
+    };
+
+    // Track ring: always present, faint — the ring reads as a ring even
+    // when nothing is happening.
+    painter.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(5.0, crate::theme::METER_TRACK),
+    );
+
+    match mode {
+        HeroMode::Active => {
+            // Breathing glow: a soft halo whose alpha follows the phase,
+            // brightened by live voice intensity. Voice-reactive feedback
+            // is the "alive" feel consumer security products sell.
+            let glow_alpha = (30.0 + 60.0 * phase + 90.0 * intensity).min(160.0) as u8;
+            painter.circle_stroke(
+                center,
+                radius + 6.0,
+                egui::Stroke::new(
+                    7.0,
+                    ring_color.gamma_multiply(glow_alpha as f32 / 255.0 * 0.4),
+                ),
+            );
+            painter.circle_stroke(center, radius, egui::Stroke::new(6.5, ring_color));
+        }
+        HeroMode::Transition => {
+            // Spinner arc: a 100-degree sweep rotating continuously —
+            // universal "working on it" grammar.
+            let start = phase * std::f32::consts::TAU;
+            let sweep = std::f32::consts::TAU * 0.28;
+            let mut points = Vec::with_capacity(24);
+            for i in 0..24 {
+                let a = start + sweep * i as f32 / 23.0 - std::f32::consts::FRAC_PI_2;
+                points.push(center + egui::vec2(a.cos() * radius, a.sin() * radius));
+            }
+            painter.add(egui::epaint::PathShape::line(
+                points,
+                egui::Stroke::new(6.5, ring_color),
+            ));
+        }
+        HeroMode::Off => {
+            painter.circle_stroke(
+                center,
+                radius,
+                egui::Stroke::new(5.0, ring_color.gamma_multiply(0.45)),
+            );
+        }
+        HeroMode::Error => {
+            let alpha = (140.0 + 100.0 * phase) as u8;
+            painter.circle_stroke(
+                center,
+                radius,
+                egui::Stroke::new(6.5, ring_color.gamma_multiply(alpha as f32 / 255.0)),
+            );
+        }
+    }
+
+    // Center copy: the one-word answer big, the explanation small.
+    painter.text(
+        center - egui::vec2(0.0, 8.0),
+        egui::Align2::CENTER_CENTER,
+        title,
+        egui::FontId::new(20.0, egui::FontFamily::Name("inter-semibold".into())),
+        crate::theme::TEXT_PRIMARY,
+    );
+    painter.text(
+        center + egui::vec2(0.0, 14.0),
+        egui::Align2::CENTER_CENTER,
+        subtitle,
+        egui::FontId::new(12.5, egui::FontFamily::Proportional),
+        crate::theme::TEXT_SECONDARY,
+    );
+}

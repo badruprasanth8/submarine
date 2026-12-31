@@ -10,6 +10,50 @@ use eframe::egui;
 
 impl crate::SubmarineApp {
     pub(crate) fn render_status_header(&mut self, ui: &mut egui::Ui) {
+        // The hero: one glanceable answer, Avira-style. Everything below
+        // it is detail for people who want detail — most users only ever
+        // need the ring.
+        let state = self.device_state.as_str();
+        let running =
+            self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
+        let (mode, title, subtitle) = if state == "active" {
+            (
+                crate::widgets::HeroMode::Active,
+                "Isolating",
+                "your voice is protected",
+            )
+        } else if state.contains("failed") || state.contains("error") {
+            (
+                crate::widgets::HeroMode::Error,
+                "Attention",
+                "the engine hit a problem — see Settings",
+            )
+        } else if running {
+            (
+                crate::widgets::HeroMode::Transition,
+                "Starting",
+                "getting your microphone ready",
+            )
+        } else {
+            (
+                crate::widgets::HeroMode::Off,
+                "Off",
+                "start the engine to isolate your voice",
+            )
+        };
+        let now = std::time::Instant::now();
+        let phase = match mode {
+            crate::widgets::HeroMode::Active => crate::anim::breathe(now, self.anim_epoch, 2.6),
+            crate::widgets::HeroMode::Transition => crate::anim::spin(now, self.anim_epoch, 1.4),
+            crate::widgets::HeroMode::Error => crate::anim::breathe(now, self.anim_epoch, 1.2),
+            crate::widgets::HeroMode::Off => 0.0,
+        };
+        let intensity = self
+            .engine_input_dbfs
+            .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        crate::widgets::hero_ring(ui, mode, phase, intensity, title, subtitle);
+        ui.add_space(6.0);
         ui.label(
             egui::RichText::new("Submarine")
                 .font(egui::FontId::new(

@@ -144,7 +144,13 @@ impl crate::SubmarineApp {
             }
             ui.add_space(4.0);
             if ui
-                .add_enabled(enrolled, egui::Button::new("Choose a recording…"))
+                .add_enabled(
+                    enrolled,
+                    egui::Button::new(
+                        egui::RichText::new("Choose a recording…").color(egui::Color32::WHITE),
+                    )
+                    .fill(crate::theme::blue()),
+                )
                 .on_hover_text(if enrolled {
                     "wav, mp3, m4a, flac, ogg, mp4 audio"
                 } else {

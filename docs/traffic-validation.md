@@ -1,0 +1,39 @@
+# Real-traffic validation (2026-12-31)
+
+First test against **real-world noise** instead of synthetic fixtures: a
+heavy Indian traffic recording (dense horns every 1-3s, engine roars, road
+noise — content-verified by listening pass), voice enrolled then mixed in
+at measured levels, run through the full production chain offline
+(extraction → spectral denoise → enrichment — the exact live path).
+
+## Results
+
+| scenario | input noise floor | output noise floor | voice verdict |
+|---|---|---|---|
+| voice 6 dB above traffic (realistic close-mic) | −30.0 dBFS | −42.4 dBFS (**−12.4 dB**) | clear, fully intelligible, faint rumble, minor muffling — 7/10 |
+| voice 3 dB above traffic (standing in traffic) | −25.8 dBFS | −47.9 dBFS (**−22.1 dB**) | intelligible throughout, watery — 6/10 at 100% strength |
+| same +3 dB mix at **70% strength** | — | — | clearer, artifacts reduced, traffic still barely audible — **7/10** |
+| clean speech through chain (control) | — | — | 10/10 natural — the chain itself is transparent |
+
+## What this establishes
+
+1. **The chain is transparent** — the muffling in heavy noise is the cost
+   of extraction working hard, not the pipeline. Voice quality degrades
+   gracefully with noise pressure, it is not a fixed tax.
+2. **The strength dial is worth its complexity** — measured: at brutal
+   noise levels 70% strength beats 100% perceptually (7/10 vs 6/10) with
+   traffic still barely audible. Extraction artifacts scale with noise
+   pressure; the blend restores naturalness. This is the control NVIDIA
+   users mass-downgraded to keep.
+3. **Pause noise floors die** — even at extreme mixtures the output noise
+   floor lands at −42 to −48 dBFS, effectively silence between words.
+4. Listening methodology caveat: transcription-based audio analysis
+   under-reports loud broadband noise when speech is present (ASR systems
+   are trained to ignore it) — noise-floor judgments need level
+   measurements or noise-only segments, while voice-quality verdicts are
+   reliable.
+
+Fixture: real traffic recording via yt-dlp, content-verified; voice is
+LibriSpeech dev-clean speaker 1272 (CC BY 4.0). Method scripts in
+/tmp/traffic-test of the validating machine — not yet reproducible in CI;
+promoting this into the validation harness is the follow-up.

@@ -67,6 +67,7 @@ impl crate::SubmarineApp {
                             ui,
                             crate::widgets::HeroMode::Active,
                             phase,
+                            crate::anim::spin(now, self.anim_epoch, 6.0),
                             0.0,
                             "Submarine",
                             "your voice, isolated",

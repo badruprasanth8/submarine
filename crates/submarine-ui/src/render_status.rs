@@ -52,7 +52,8 @@ impl crate::SubmarineApp {
             .engine_input_dbfs
             .map(|dbfs| ((dbfs + 60.0) / 60.0).clamp(0.0, 1.0))
             .unwrap_or(0.0);
-        crate::widgets::hero_ring(ui, mode, phase, intensity, title, subtitle);
+        let scan_spin = crate::anim::spin(now, self.anim_epoch, 6.0);
+        crate::widgets::hero_ring(ui, mode, phase, scan_spin, intensity, title, subtitle);
         ui.add_space(6.0);
 
         ui.horizontal(|ui| {

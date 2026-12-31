@@ -204,6 +204,7 @@ pub(crate) fn hero_ring(
     ui: &mut egui::Ui,
     mode: HeroMode,
     phase: f32,
+    spin: f32,
     intensity: f32,
     title: &str,
     subtitle: &str,
@@ -246,6 +247,20 @@ pub(crate) fn hero_ring(
                 ),
             );
             painter.circle_stroke(center, radius, egui::Stroke::new(6.5, ring_color));
+            // The scan: a bright segment orbiting slowly — the antivirus
+            // grammar for "actively working right now", not just on. Kept
+            // subtle: a highlight, not a second spinner.
+            let start = spin * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+            let sweep = std::f32::consts::TAU * 0.12;
+            let mut points = Vec::with_capacity(12);
+            for i in 0..12 {
+                let a = start + sweep * i as f32 / 11.0;
+                points.push(center + egui::vec2(a.cos() * radius, a.sin() * radius));
+            }
+            painter.add(egui::epaint::PathShape::line(
+                points,
+                egui::Stroke::new(6.5, ring_color.gamma_multiply(0.35)),
+            ));
         }
         HeroMode::Transition => {
             // Spinner arc: a 100-degree sweep rotating continuously —

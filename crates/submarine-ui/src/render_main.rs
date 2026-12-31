@@ -85,7 +85,14 @@ impl crate::SubmarineApp {
         let engine_on = self.engine.is_some() || self.next_restart_at.is_some();
         let recording = self.recorder.is_some();
         let fade_elapsed = self.tab_switched_at.elapsed().as_secs_f32();
-        if engine_on || recording || fade_elapsed < 0.2 {
+        // Animation is the product grammar, but it is not free: every
+        // repainted frame costs CPU the user could be spending on the
+        // isolation itself. A minimized or hidden window animates for
+        // nobody — pause the loop entirely until it is visible again.
+        let minimized = ui
+            .ctx()
+            .input(|input| input.viewport().minimized.unwrap_or(false));
+        if (engine_on || recording || fade_elapsed < 0.2) && !minimized {
             crate::anim::keep_animating(ui.ctx());
         }
         match self.active_tab {

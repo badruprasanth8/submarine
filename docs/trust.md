@@ -14,7 +14,7 @@ release binary from the v0.3.6 archive, engine actively isolating):
 | engine resident memory | ~105 MB | Krisp users report ~1.4 GB standby on macOS |
 | engine CPU while isolating | 20–40% of one core on a shared cloud VM | NVIDIA Broadcast: 25–30% of an RTX 4080's GPU |
 | inference time | 3.7–4.1 ms per frame | frames are tens of ms — large headroom |
-| installer size (Windows) | ~50 MB | — |
+| installer size (Windows) | ~83 MB (v0.4.9 zip; the neural-cleanup model is embedded in the engine binary) | Krisp users report multi-hundred-MB installs |
 
 Memory is dominated by the onnxruntime library and the model weights
 themselves; it does not grow over time (the pipeline allocates no memory

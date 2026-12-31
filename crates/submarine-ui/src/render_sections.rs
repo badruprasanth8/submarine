@@ -82,7 +82,7 @@ impl crate::SubmarineApp {
                     egui::RichText::new(
                         "No virtual microphone found — Zoom/Teams cannot hear your isolated voice yet.",
                     )
-                    .color(crate::theme::AMBER),
+                    .color(crate::theme::amber()),
                 );
                 let installing = self.driver_install_rx.is_some();
                 let label = if installing {

@@ -5,7 +5,7 @@ use eframe::egui;
 /// smoothly between capture chunks. Green in the speech range, amber at
 /// the clipping edge.
 pub(crate) fn level_bar(ui: &mut egui::Ui, displayed: &mut f32, peak: f32) {
-    level_bar_tinted(ui, displayed, peak, crate::theme::GREEN);
+    level_bar_tinted(ui, displayed, peak, crate::theme::green());
 }
 
 /// `tint` is the healthy-signal color. Input and output meters use
@@ -30,13 +30,13 @@ pub(crate) fn level_bar_tinted(
     let width = ui.available_width().min(360.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 14.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, 4.0, crate::theme::METER_TRACK);
+        .rect_filled(rect, 4.0, crate::theme::meter_track());
     let fill_width = rect.width() * displayed.clamp(0.0, 1.0);
     if fill_width > 0.5 {
         let mut fill = rect;
         fill.set_width(fill_width);
         let color = if *displayed > 0.85 {
-            crate::theme::RED
+            crate::theme::red()
         } else {
             tint
         };
@@ -50,8 +50,8 @@ pub(crate) fn level_bar_tinted(
 /// the Hush/NVIDIA layout lesson from docs/competitor-ui-analysis.md.
 pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::default()
-        .fill(crate::theme::CARD_BG)
-        .stroke(egui::Stroke::new(1.0f32, crate::theme::BORDER))
+        .fill(crate::theme::card_bg())
+        .stroke(egui::Stroke::new(1.0f32, crate::theme::border()))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(16))
         .shadow(egui::epaint::Shadow {
@@ -112,9 +112,9 @@ pub(crate) fn tab_bar(ui: &mut egui::Ui, active: &mut Tab) {
         for tab in Tab::ALL {
             let is_active = *active == tab;
             let color = if is_active {
-                crate::theme::BLUE
+                crate::theme::blue()
             } else {
-                crate::theme::TEXT_SECONDARY
+                crate::theme::text_secondary()
             };
             let text = egui::RichText::new(tab.label())
                 .font(egui::FontId::new(
@@ -130,7 +130,7 @@ pub(crate) fn tab_bar(ui: &mut egui::Ui, active: &mut Tab) {
                 bar.max.y += 3.0;
                 bar.min.x += 1.0;
                 bar.max.x -= 1.0;
-                ui.painter().rect_filled(bar, 1.0, crate::theme::BLUE);
+                ui.painter().rect_filled(bar, 1.0, crate::theme::blue());
             }
             if response.hovered() && !is_active {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -143,7 +143,7 @@ pub(crate) fn tab_bar(ui: &mut egui::Ui, active: &mut Tab) {
     // The hairline under the whole bar — the Zoom header separation.
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 0.0, crate::theme::BORDER);
+    ui.painter().rect_filled(rect, 0.0, crate::theme::border());
     ui.add_space(10.0);
 }
 
@@ -181,10 +181,10 @@ pub(crate) fn hero_ring(
     let painter = ui.painter();
 
     let ring_color = match mode {
-        HeroMode::Active => crate::theme::GREEN,
-        HeroMode::Transition => crate::theme::AMBER,
-        HeroMode::Off => crate::theme::NEUTRAL_METER,
-        HeroMode::Error => crate::theme::RED,
+        HeroMode::Active => crate::theme::green(),
+        HeroMode::Transition => crate::theme::amber(),
+        HeroMode::Off => crate::theme::neutral_meter(),
+        HeroMode::Error => crate::theme::red(),
     };
 
     // Track ring: always present, faint — the ring reads as a ring even
@@ -192,7 +192,7 @@ pub(crate) fn hero_ring(
     painter.circle_stroke(
         center,
         radius,
-        egui::Stroke::new(5.0, crate::theme::METER_TRACK),
+        egui::Stroke::new(5.0, crate::theme::meter_track()),
     );
 
     match mode {
@@ -249,13 +249,73 @@ pub(crate) fn hero_ring(
         egui::Align2::CENTER_CENTER,
         title,
         egui::FontId::new(20.0, egui::FontFamily::Name("inter-semibold".into())),
-        crate::theme::TEXT_PRIMARY,
+        crate::theme::text_primary(),
     );
     painter.text(
         center + egui::vec2(0.0, 14.0),
         egui::Align2::CENTER_CENTER,
         subtitle,
         egui::FontId::new(12.5, egui::FontFamily::Proportional),
-        crate::theme::TEXT_SECONDARY,
+        crate::theme::text_secondary(),
+    );
+}
+
+/// Enrollment recording progress: the scan-progress grammar consumer
+/// security products use — a circular progress ring filling toward the
+/// recommended duration, elapsed time in the middle, voice-reactive
+/// brightness so the user watches their own voice land in the recording.
+/// `progress` 0..1 fills the ring; `pulse` 0..1 breathes the center dot.
+pub(crate) fn record_ring(
+    ui: &mut egui::Ui,
+    progress: f32,
+    pulse: f32,
+    intensity: f32,
+    elapsed_secs: f32,
+    target_secs: f32,
+) {
+    let diameter = 92.0f32;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(diameter + 8.0, diameter + 8.0),
+        egui::Sense::hover(),
+    );
+    let center = rect.center();
+    let radius = diameter / 2.0 - 6.0;
+    let painter = ui.painter();
+
+    painter.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(4.5, crate::theme::meter_track()),
+    );
+
+    // Progress arc clockwise from the top.
+    let sweep = std::f32::consts::TAU * progress.clamp(0.0, 1.0);
+    if sweep > 0.01 {
+        let mut points = Vec::with_capacity(48);
+        let steps = (sweep / std::f32::consts::TAU * 48.0).ceil() as usize + 1;
+        for i in 0..steps.max(2) {
+            let a = -std::f32::consts::FRAC_PI_2 + sweep * i as f32 / (steps.max(2) - 1) as f32;
+            points.push(center + egui::vec2(a.cos() * radius, a.sin() * radius));
+        }
+        painter.add(egui::epaint::PathShape::line(
+            points,
+            egui::Stroke::new(4.5, crate::theme::blue()),
+        ));
+    }
+
+    // Pulsing record dot — the universal recording glyph, breathing
+    // gently; brightens with live voice level.
+    let dot_alpha = (140.0 + 90.0 * pulse + 60.0 * intensity).min(255.0) as u8;
+    painter.circle_filled(
+        center - egui::vec2(0.0, 8.0),
+        7.0,
+        crate::theme::red().gamma_multiply(dot_alpha as f32 / 255.0),
+    );
+    painter.text(
+        center + egui::vec2(0.0, 10.0),
+        egui::Align2::CENTER_CENTER,
+        format!("{elapsed_secs:.0}s / {target_secs:.0}s"),
+        egui::FontId::new(12.5, egui::FontFamily::Name("inter-semibold".into())),
+        crate::theme::text_primary(),
     );
 }

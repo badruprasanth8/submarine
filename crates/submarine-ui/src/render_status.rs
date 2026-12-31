@@ -60,7 +60,7 @@ impl crate::SubmarineApp {
                     24.0,
                     egui::FontFamily::Name("inter-semibold".into()),
                 ))
-                .color(crate::theme::TEXT_PRIMARY),
+                .color(crate::theme::text_primary()),
         );
         ui.label(crate::theme::secondary(
             "Real-time voice isolation for calls",
@@ -77,9 +77,9 @@ impl crate::SubmarineApp {
             let running =
                 self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
             let (button, fill) = if running {
-                ("Stop engine", crate::theme::RED)
+                ("Stop engine", crate::theme::red())
             } else {
-                ("Start engine", crate::theme::BLUE)
+                ("Start engine", crate::theme::blue())
             };
             if ui
                 .add(
@@ -100,13 +100,13 @@ impl crate::SubmarineApp {
             // when stopped — readable across the room mid-call.
             let state = self.device_state.as_str();
             let dot_color = if state == "active" {
-                crate::theme::GREEN
+                crate::theme::green()
             } else if state.contains("failed") || state.contains("error") {
-                crate::theme::RED
+                crate::theme::red()
             } else if state == "stopped" {
                 egui::Color32::GRAY
             } else {
-                crate::theme::AMBER
+                crate::theme::amber()
             };
             // Drawn circle rather than a unicode bullet: egui's
             // default font has no ● glyph and renders tofu.
@@ -133,7 +133,7 @@ impl crate::SubmarineApp {
                     "closing the window minimizes it — stop the engine first to quit fully",
                 )
                 .small()
-                .color(crate::theme::AMBER),
+                .color(crate::theme::amber()),
             );
         }
 
@@ -156,7 +156,7 @@ impl crate::SubmarineApp {
                     ui,
                     &mut self.engine_meter_level,
                     level,
-                    crate::theme::NEUTRAL_METER,
+                    crate::theme::neutral_meter(),
                 );
             });
             // The mid-call version of the enrollment proximity guidance:
@@ -171,7 +171,7 @@ impl crate::SubmarineApp {
                             "the room is competing with your voice — move the mic closer to your mouth",
                         )
                         .small()
-                        .color(crate::theme::RED),
+                        .color(crate::theme::red()),
                     );
                 }
             }
@@ -189,9 +189,9 @@ impl crate::SubmarineApp {
             // approaches 100% the machine cannot keep up and audio glitches.
             if let Some(load) = self.engine_load_pct {
                 let color = if load > 70.0 {
-                    crate::theme::AMBER
+                    crate::theme::amber()
                 } else {
-                    crate::theme::NEUTRAL_METER
+                    crate::theme::neutral_meter()
                 };
                 ui.label(
                     egui::RichText::new(format!("Load {load:.0}%"))
@@ -217,7 +217,7 @@ impl crate::SubmarineApp {
                             ui.label(
                                 egui::RichText::new("warning:")
                                     .strong()
-                                    .color(crate::theme::AMBER),
+                                    .color(crate::theme::amber()),
                             );
                             // Sentences exceed the default window
                             // width; wrap instead of clipping the
@@ -235,7 +235,7 @@ impl crate::SubmarineApp {
         if self.model_missing && self.settings.mode != IsolationMode::GroupNoFilter {
             ui.add_space(6.0);
             ui.colored_label(
-                crate::theme::RED,
+                crate::theme::red(),
                 egui::RichText::new(
                     "Voice model not found — the engine cannot start. \
                              Run scripts/download-models.sh in your checkout, \

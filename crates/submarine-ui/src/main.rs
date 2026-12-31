@@ -89,6 +89,9 @@ struct SubmarineApp {
     /// Animation clock epoch — all motion is a pure function of time
     /// since this instant, so animations never drift with frame rate.
     pub(crate) anim_epoch: std::time::Instant,
+    /// When the active enrollment recording started — drives the
+    /// circular progress ring toward the 15 s recommendation.
+    pub(crate) recorder_started_at: Option<std::time::Instant>,
     /// Tab switch tracking for the content fade-in transition.
     pub(crate) last_tab: crate::widgets::Tab,
     pub(crate) tab_switched_at: std::time::Instant,
@@ -173,10 +176,12 @@ impl SubmarineApp {
         tray_state: Option<Arc<Mutex<TrayState>>>,
         tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
     ) -> Self {
+        let initial_settings = Settings::load();
+        theme::set_dark_mode(initial_settings.dark_mode);
         theme::apply(&cc.egui_ctx);
 
         let mut app = Self {
-            settings: Settings::load(),
+            settings: initial_settings,
             engine: None,
             engine_mode: None,
             engine_enrollment_file: None,
@@ -194,6 +199,7 @@ impl SubmarineApp {
             strength_drag_dirty: false,
             active_tab: crate::widgets::Tab::Home,
             anim_epoch: std::time::Instant::now(),
+            recorder_started_at: None,
             last_tab: crate::widgets::Tab::Home,
             tab_switched_at: std::time::Instant::now(),
             engine_input_dbfs: None,

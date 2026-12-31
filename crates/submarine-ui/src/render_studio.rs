@@ -64,7 +64,7 @@ impl crate::SubmarineApp {
                     format!("cleaning — {done} of {total} chunks")
                 })
                 .small()
-                .color(egui::Color32::from_gray(160)),
+                .color(crate::theme::TEXT_SECONDARY),
             );
             // The bar only moves when frames repaint.
             ui.ctx()
@@ -94,7 +94,7 @@ impl crate::SubmarineApp {
             ui.label(
                 egui::RichText::new(&self.studio_status)
                     .small()
-                    .color(egui::Color32::from_gray(160)),
+                    .color(crate::theme::TEXT_SECONDARY),
             );
         }
         // After a successful clean, offer instant playback — hearing the

@@ -10,10 +10,17 @@ use eframe::egui;
 
 impl crate::SubmarineApp {
     pub(crate) fn render_status_header(&mut self, ui: &mut egui::Ui) {
-        ui.heading(egui::RichText::new("Submarine").size(26.0));
         ui.label(
-            egui::RichText::new("Real-time voice isolation for calls").color(egui::Color32::GRAY),
+            egui::RichText::new("Submarine")
+                .font(egui::FontId::new(
+                    24.0,
+                    egui::FontFamily::Name("inter-semibold".into()),
+                ))
+                .color(crate::theme::TEXT_PRIMARY),
         );
+        ui.label(crate::theme::secondary(
+            "Real-time voice isolation for calls",
+        ));
         ui.add_space(8.0);
 
         ui.horizontal(|ui| {
@@ -26,13 +33,13 @@ impl crate::SubmarineApp {
             let running =
                 self.engine.is_some() || (self.next_restart_at.is_some() && !self.user_stopped);
             let (button, fill) = if running {
-                ("Stop engine", egui::Color32::from_rgb(140, 42, 42))
+                ("Stop engine", crate::theme::RED)
             } else {
-                ("Start engine", egui::Color32::from_rgb(36, 110, 56))
+                ("Start engine", crate::theme::BLUE)
             };
             if ui
                 .add(
-                    egui::Button::new(button)
+                    egui::Button::new(egui::RichText::new(button).color(egui::Color32::WHITE))
                         .fill(fill)
                         .min_size(egui::vec2(110.0, 30.0)),
                 )
@@ -49,13 +56,13 @@ impl crate::SubmarineApp {
             // when stopped — readable across the room mid-call.
             let state = self.device_state.as_str();
             let dot_color = if state == "active" {
-                egui::Color32::from_rgb(64, 200, 100)
+                crate::theme::GREEN
             } else if state.contains("failed") || state.contains("error") {
-                egui::Color32::from_rgb(220, 80, 70)
+                crate::theme::RED
             } else if state == "stopped" {
                 egui::Color32::GRAY
             } else {
-                egui::Color32::from_rgb(230, 180, 60)
+                crate::theme::AMBER
             };
             // Drawn circle rather than a unicode bullet: egui's
             // default font has no ● glyph and renders tofu.
@@ -82,7 +89,7 @@ impl crate::SubmarineApp {
                     "closing the window minimizes it — stop the engine first to quit fully",
                 )
                 .small()
-                .color(egui::Color32::from_rgb(230, 180, 60)),
+                .color(crate::theme::AMBER),
             );
         }
 
@@ -105,7 +112,7 @@ impl crate::SubmarineApp {
                     ui,
                     &mut self.engine_meter_level,
                     level,
-                    egui::Color32::from_rgb(140, 150, 170),
+                    crate::theme::NEUTRAL_METER,
                 );
             });
             // The mid-call version of the enrollment proximity guidance:
@@ -120,7 +127,7 @@ impl crate::SubmarineApp {
                             "the room is competing with your voice — move the mic closer to your mouth",
                         )
                         .small()
-                        .color(egui::Color32::from_rgb(230, 100, 80)),
+                        .color(crate::theme::RED),
                     );
                 }
             }
@@ -138,9 +145,9 @@ impl crate::SubmarineApp {
             // approaches 100% the machine cannot keep up and audio glitches.
             if let Some(load) = self.engine_load_pct {
                 let color = if load > 70.0 {
-                    egui::Color32::from_rgb(230, 180, 60)
+                    crate::theme::AMBER
                 } else {
-                    egui::Color32::from_rgb(140, 150, 170)
+                    crate::theme::NEUTRAL_METER
                 };
                 ui.label(
                     egui::RichText::new(format!("Load {load:.0}%"))
@@ -166,7 +173,7 @@ impl crate::SubmarineApp {
                             ui.label(
                                 egui::RichText::new("warning:")
                                     .strong()
-                                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                                    .color(crate::theme::AMBER),
                             );
                             // Sentences exceed the default window
                             // width; wrap instead of clipping the
@@ -184,7 +191,7 @@ impl crate::SubmarineApp {
         if self.model_missing && self.settings.mode != IsolationMode::GroupNoFilter {
             ui.add_space(6.0);
             ui.colored_label(
-                egui::Color32::from_rgb(220, 80, 70),
+                crate::theme::RED,
                 egui::RichText::new(
                     "Voice model not found — the engine cannot start. \
                              Run scripts/download-models.sh in your checkout, \

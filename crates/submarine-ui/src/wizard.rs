@@ -13,9 +13,13 @@ impl crate::SubmarineApp {
     /// so the next step is always the most visible thing on screen.
     fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         ui.add(
-            egui::Button::new(egui::RichText::new(label).size(15.0))
-                .fill(egui::Color32::from_rgb(50, 90, 170))
-                .min_size(egui::vec2(140.0, 32.0)),
+            egui::Button::new(
+                egui::RichText::new(label)
+                    .size(15.0)
+                    .color(egui::Color32::WHITE),
+            )
+            .fill(crate::theme::BLUE)
+            .min_size(egui::vec2(140.0, 32.0)),
         )
     }
 
@@ -41,9 +45,9 @@ impl crate::SubmarineApp {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(16.0, 12.0), egui::Sense::hover());
                 let color = if i == step {
-                    egui::Color32::from_rgb(120, 160, 220)
+                    crate::theme::BLUE
                 } else {
-                    egui::Color32::from_rgb(70, 70, 80)
+                    crate::theme::BORDER
                 };
                 ui.painter().circle_filled(rect.center(), 4.0, color);
             }
@@ -76,7 +80,7 @@ impl crate::SubmarineApp {
                         egui::RichText::new(
                             "No microphones found. Connect a microphone or headset, then restart the app — or continue with the system default and enroll later.",
                         )
-                        .color(egui::Color32::from_rgb(230, 180, 60)),
+                        .color(crate::theme::AMBER),
                     );
                     ui.add_space(6.0);
                 }
@@ -125,7 +129,7 @@ impl crate::SubmarineApp {
                          microphone close to your mouth while recording — \
                          close speech drowns out the noise around you.",
                     )
-                    .color(egui::Color32::from_rgb(230, 180, 60)),
+                    .color(crate::theme::AMBER),
                 );
                 ui.add_space(10.0);
                 let recording = self.recorder.is_some();
@@ -220,7 +224,7 @@ impl crate::SubmarineApp {
                              much closer to your mouth; distance is the whole game",
                         )
                         .small()
-                        .color(egui::Color32::from_rgb(230, 100, 80)),
+                        .color(crate::theme::RED),
                     );
                     ui.add_space(6.0);
                 } else if self.enrollment_noise_warning {
@@ -231,7 +235,7 @@ impl crate::SubmarineApp {
                              moment or with the mic closer when you can",
                         )
                         .small()
-                        .color(egui::Color32::from_rgb(230, 180, 60)),
+                        .color(crate::theme::AMBER),
                     );
                     ui.add_space(6.0);
                 }

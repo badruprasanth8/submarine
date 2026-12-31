@@ -29,6 +29,7 @@ mod settings;
 mod studio;
 mod testpanel;
 mod testpanel_ui;
+mod theme;
 mod tray;
 mod widgets;
 mod wizard;
@@ -83,6 +84,7 @@ struct SubmarineApp {
     /// is the cleaned output. Meaningless while studio_playing is false.
     pub(crate) studio_playing_original: bool,
     pub(crate) strength_drag_dirty: bool,
+    pub(crate) active_tab: crate::widgets::Tab,
     /// Latest input level reported by the running engine, dBFS — feeds the
     /// live meter that proves audio is actually flowing mid-call.
     pub(crate) engine_input_dbfs: Option<f32>,
@@ -164,17 +166,7 @@ impl SubmarineApp {
         tray_state: Option<Arc<Mutex<TrayState>>>,
         tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
     ) -> Self {
-        // Readable-at-a-glance defaults: the engine's audience is on a call,
-        // not reading a terminal. egui's 12-14px defaults are too small for
-        // a desktop utility at typical viewing distances.
-        let mut style = (*cc.egui_ctx.style()).clone();
-        for text_style in style.text_styles.values_mut() {
-            text_style.size *= 1.35;
-        }
-        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
-        style.spacing.button_padding = egui::vec2(10.0, 5.0);
-        style.spacing.indent = 20.0;
-        cc.egui_ctx.set_style(style);
+        theme::apply(&cc.egui_ctx);
 
         let mut app = Self {
             settings: Settings::load(),
@@ -193,6 +185,7 @@ impl SubmarineApp {
             studio_playing: false,
             studio_playing_original: false,
             strength_drag_dirty: false,
+            active_tab: crate::widgets::Tab::Home,
             engine_input_dbfs: None,
             engine_voice_to_room_db: None,
             engine_load_pct: None,

@@ -73,169 +73,182 @@ impl eframe::App for crate::SubmarineApp {
 
 impl crate::SubmarineApp {
     fn render_main_column(&mut self, ui: &mut egui::Ui) {
-        crate::widgets::card(ui, |ui| {
-            self.render_status_header(ui);
+        crate::widgets::tab_bar(ui, &mut self.active_tab);
+        match self.active_tab {
+            crate::widgets::Tab::Home => {
+                crate::widgets::card(ui, |ui| {
+                    self.render_status_header(ui);
+                });
+                crate::widgets::card(ui, |ui| {
+                    self.render_meeting_guidance(ui);
+                });
+            }
+            crate::widgets::Tab::Setup => {
+                crate::widgets::card(ui, |ui| {
+                    self.render_setup_card(ui);
+                });
+            }
+            crate::widgets::Tab::Voice => {
+                crate::widgets::card(ui, |ui| {
+                    self.render_enrollment_section(ui);
+                });
+            }
+            crate::widgets::Tab::Test => {
+                crate::widgets::card(ui, |ui| {
+                    ui.label(crate::theme::heading("Test your isolation"));
+                    ui.add_space(4.0);
+                    self.render_test_panel(ui);
+                });
+            }
+            crate::widgets::Tab::Studio => {
+                crate::widgets::card(ui, |ui| {
+                    ui.label(crate::theme::heading("Studio"));
+                    ui.add_space(4.0);
+                    self.render_studio(ui);
+                });
+            }
+            crate::widgets::Tab::Settings => {
+                crate::widgets::card(ui, |ui| {
+                    self.render_settings_card(ui);
+                });
+            }
+        }
+    }
+
+    fn render_setup_card(&mut self, ui: &mut egui::Ui) {
+        ui.label(crate::theme::heading("Performance profile"));
+        ui.horizontal(|ui| {
+            for (profile, label, hint) in [
+                (Profile::Low, "Low", "oldest hardware, least CPU"),
+                (Profile::Balanced, "Balanced", "default"),
+                (Profile::Strong, "Strong", "best quality, more CPU"),
+            ] {
+                if ui
+                    .radio_value(&mut self.settings.profile, profile, label)
+                    .on_hover_text(hint)
+                    .changed()
+                {
+                    self.engine_setting_changed();
+                }
+            }
         });
 
-        crate::widgets::card(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Performance profile")
-                    .strong()
-                    .size(16.0),
-            );
-            ui.horizontal(|ui| {
-                for (profile, label, hint) in [
-                    (Profile::Low, "Low", "oldest hardware, least CPU"),
-                    (Profile::Balanced, "Balanced", "default"),
-                    (Profile::Strong, "Strong", "best quality, more CPU"),
+        ui.add_space(4.0);
+        ui.label(crate::theme::heading("Isolation mode"));
+        let previous_mode = self.settings.mode;
+        egui::ComboBox::from_id_salt("mode")
+            .selected_text(self.settings.mode.label())
+            .show_ui(ui, |ui| {
+                for mode in [
+                    IsolationMode::Individual,
+                    IsolationMode::Group,
+                    IsolationMode::GroupNoFilter,
                 ] {
+                    ui.selectable_value(&mut self.settings.mode, mode, mode.label());
+                }
+            });
+        if self.settings.mode != previous_mode {
+            self.engine_setting_changed();
+        }
+        // The mode names alone do not say what they do — a first-time
+        // user reasonably picked "group, no voice filter" and got no
+        // voiceprint isolation at all. One consequence line per mode.
+        let mode_help = match self.settings.mode {
+            IsolationMode::Individual => {
+                "only your enrolled voice passes — voices around you are suppressed"
+            }
+            IsolationMode::Group => {
+                "every enrolled voice passes — for shared rooms; unenrolled voices suppressed"
+            }
+            IsolationMode::GroupNoFilter => {
+                "no voiceprint filtering at all — noise suppression only, every voice passes"
+            }
+        };
+        ui.label(
+            egui::RichText::new(mode_help)
+                .small()
+                .color(crate::theme::TEXT_SECONDARY),
+        );
+
+        // Strength dial — the control NVIDIA users mass-downgraded to
+        // keep and Adobe paywalls (docs/market-analysis.md). The
+        // endpoints are the product's two modes: denoise-only blend at
+        // the floor, full voiceprint isolation at 100. Meaningless in
+        // the no-filter mode — there is no isolation to blend — so hide
+        // it there rather than offer a control that does nothing.
+        if self.settings.mode != IsolationMode::GroupNoFilter {
+            let mut strength = self.settings.strength;
+            let slider = ui.add(
+                egui::Slider::new(&mut strength, 30..=100)
+                    .text("isolation strength %")
+                    .suffix('%'),
+            );
+            if strength != self.settings.strength {
+                self.settings.strength = strength;
+                self.strength_drag_dirty = true;
+            }
+            // Applying means an engine restart — far too heavy for every
+            // drag tick, so only the release commits. The dirty flag must
+            // live outside the value comparison: the in-memory write above
+            // happens on every tick, so by the release frame the values
+            // are already equal and a nested check can never fire.
+            if self.strength_drag_dirty && (slider.drag_stopped()) {
+                self.strength_drag_dirty = false;
+                self.engine_setting_changed();
+            }
+        }
+
+        ui.add_space(4.0);
+        ui.label(crate::theme::heading("Input device"));
+        let selected = self
+            .settings
+            .input_device
+            .as_deref()
+            .and_then(|value| {
+                self.devices
+                    .iter()
+                    .find(|(_, candidate)| candidate == value)
+                    .map(|(label, _)| label.clone())
+            })
+            // A saved device missing from the current enumeration —
+            // unplugged — still displays its raw value so the user
+            // can see what the engine is being asked for.
+            .or_else(|| self.settings.input_device.clone())
+            .unwrap_or_else(|| "system default".to_string());
+        egui::ComboBox::from_id_salt("device")
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                if ui
+                    .selectable_label(self.settings.input_device.is_none(), "system default")
+                    .clicked()
+                {
+                    self.settings.input_device = None;
+                    self.engine_setting_changed();
+                }
+                for (label, value) in self.devices.clone() {
                     if ui
-                        .radio_value(&mut self.settings.profile, profile, label)
-                        .on_hover_text(hint)
-                        .changed()
+                        .selectable_label(
+                            self.settings.input_device.as_deref() == Some(value.as_str()),
+                            &label,
+                        )
+                        .clicked()
                     {
+                        self.settings.input_device = Some(value);
                         self.engine_setting_changed();
                     }
                 }
             });
+        if ui.button("Refresh devices").clicked() {
+            self.devices = enumerate_selectable_inputs();
+            self.output_devices = enumerate_output_devices();
+        }
 
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("Isolation mode").strong().size(16.0));
-            let previous_mode = self.settings.mode;
-            egui::ComboBox::from_id_salt("mode")
-                .selected_text(self.settings.mode.label())
-                .show_ui(ui, |ui| {
-                    for mode in [
-                        IsolationMode::Individual,
-                        IsolationMode::Group,
-                        IsolationMode::GroupNoFilter,
-                    ] {
-                        ui.selectable_value(&mut self.settings.mode, mode, mode.label());
-                    }
-                });
-            if self.settings.mode != previous_mode {
-                self.engine_setting_changed();
-            }
-            // The mode names alone do not say what they do — a first-time
-            // user reasonably picked "group, no voice filter" and got no
-            // voiceprint isolation at all. One consequence line per mode.
-            let mode_help = match self.settings.mode {
-                IsolationMode::Individual => {
-                    "only your enrolled voice passes — voices around you are suppressed"
-                }
-                IsolationMode::Group => {
-                    "every enrolled voice passes — for shared rooms; unenrolled voices suppressed"
-                }
-                IsolationMode::GroupNoFilter => {
-                    "no voiceprint filtering at all — noise suppression only, every voice passes"
-                }
-            };
-            ui.label(
-                egui::RichText::new(mode_help)
-                    .small()
-                    .color(egui::Color32::from_gray(160)),
-            );
+        self.render_output_section(ui);
+    }
 
-            // Strength dial — the control NVIDIA users mass-downgraded to
-            // keep and Adobe paywalls (docs/market-analysis.md). The
-            // endpoints are the product's two modes: denoise-only blend at
-            // the floor, full voiceprint isolation at 100. Meaningless in
-            // the no-filter mode — there is no isolation to blend — so hide
-            // it there rather than offer a control that does nothing.
-            if self.settings.mode != IsolationMode::GroupNoFilter {
-                let mut strength = self.settings.strength;
-                let slider = ui.add(
-                    egui::Slider::new(&mut strength, 30..=100)
-                        .text("isolation strength %")
-                        .suffix('%'),
-                );
-                if strength != self.settings.strength {
-                    self.settings.strength = strength;
-                    self.strength_drag_dirty = true;
-                }
-                // Applying means an engine restart — far too heavy for every
-                // drag tick, so only the release commits. The dirty flag must
-                // live outside the value comparison: the in-memory write above
-                // happens on every tick, so by the release frame the values
-                // are already equal and a nested check can never fire.
-                if self.strength_drag_dirty && (slider.drag_stopped()) {
-                    self.strength_drag_dirty = false;
-                    self.engine_setting_changed();
-                }
-            }
-
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new("Input device").strong().size(16.0));
-            let selected = self
-                .settings
-                .input_device
-                .as_deref()
-                .and_then(|value| {
-                    self.devices
-                        .iter()
-                        .find(|(_, candidate)| candidate == value)
-                        .map(|(label, _)| label.clone())
-                })
-                // A saved device missing from the current enumeration —
-                // unplugged — still displays its raw value so the user
-                // can see what the engine is being asked for.
-                .or_else(|| self.settings.input_device.clone())
-                .unwrap_or_else(|| "system default".to_string());
-            egui::ComboBox::from_id_salt("device")
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(self.settings.input_device.is_none(), "system default")
-                        .clicked()
-                    {
-                        self.settings.input_device = None;
-                        self.engine_setting_changed();
-                    }
-                    for (label, value) in self.devices.clone() {
-                        if ui
-                            .selectable_label(
-                                self.settings.input_device.as_deref() == Some(value.as_str()),
-                                &label,
-                            )
-                            .clicked()
-                        {
-                            self.settings.input_device = Some(value);
-                            self.engine_setting_changed();
-                        }
-                    }
-                });
-            if ui.button("Refresh devices").clicked() {
-                self.devices = enumerate_selectable_inputs();
-                self.output_devices = enumerate_output_devices();
-            }
-
-            self.render_output_section(ui);
-
-            self.render_meeting_guidance(ui);
-        });
-
-        crate::widgets::card(ui, |ui| {
-            self.render_enrollment_section(ui);
-        });
-
-        crate::widgets::card(ui, |ui| {
-            ui.label(
-                egui::RichText::new("Test your isolation")
-                    .strong()
-                    .size(16.0),
-            );
-            ui.add_space(4.0);
-            self.render_test_panel(ui);
-        });
-
-        crate::widgets::card(ui, |ui| {
-            ui.label(egui::RichText::new("Studio").strong().size(16.0));
-            ui.add_space(4.0);
-            self.render_studio(ui);
-        });
-
-        ui.add_space(8.0);
-        ui.separator();
+    fn render_settings_card(&mut self, ui: &mut egui::Ui) {
+        ui.label(crate::theme::heading("Settings"));
+        ui.add_space(4.0);
         if ui
             .checkbox(
                 &mut self.settings.start_with_computer,
@@ -288,36 +301,33 @@ impl crate::SubmarineApp {
         ui.add_space(8.0);
         ui.separator();
         ui.horizontal(|ui| {
-                    if ui
-                        .button("Copy diagnostics")
-                        .on_hover_text(
-                            "copies versions, settings, device state and the recent engine log — paste it into a bug report",
-                        )
-                        .clicked()
-                    {
-                        let report = self.diagnostics_report();
-                        ui.ctx().copy_text(report);
-                        self.diagnostics_copied_at = Some(std::time::Instant::now());
-                    }
-                    if let Some(copied) = self.diagnostics_copied_at {
-                        if copied.elapsed() < std::time::Duration::from_secs(2) {
-                            ui.label(
-                                egui::RichText::new("copied")
-                                    .color(egui::Color32::from_rgb(80, 200, 120)),
-                            );
-                            // The confirmation expires on a timer — drive the
-                            // repaint clock or it would linger until the next
-                            // interaction.
-                            ui.ctx()
-                                .request_repaint_after(std::time::Duration::from_millis(300));
-                        } else {
-                            self.diagnostics_copied_at = None;
-                        }
-                    }
-                });
-        ui.label("Engine log");
+            if ui
+                .button("Copy diagnostics")
+                .on_hover_text(
+                    "copies versions, settings, device state and the recent engine log — paste it into a bug report",
+                )
+                .clicked()
+            {
+                let report = self.diagnostics_report();
+                ui.ctx().copy_text(report);
+                self.diagnostics_copied_at = Some(std::time::Instant::now());
+            }
+            if let Some(copied) = self.diagnostics_copied_at {
+                if copied.elapsed() < std::time::Duration::from_secs(2) {
+                    ui.label(egui::RichText::new("copied").color(crate::theme::GREEN));
+                    // The confirmation expires on a timer — drive the
+                    // repaint clock or it would linger until the next
+                    // interaction.
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(300));
+                } else {
+                    self.diagnostics_copied_at = None;
+                }
+            }
+        });
+        ui.label(crate::theme::secondary("Engine log"));
         egui::ScrollArea::vertical()
-            .max_height(160.0)
+            .max_height(220.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 for line in &self.engine_log {

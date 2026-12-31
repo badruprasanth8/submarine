@@ -557,7 +557,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                     );
                 } else {
                     eprintln!(
-                        "warning: processing load is at {:.0}% of the frame budget; audio will glitch — switch to a lighter performance profile",
+                        "warning: processing load is at {:.0}% of the frame budget; audio will glitch — switch to a lighter performance profile or turn off Extra voice cleanup in Settings",
                         load_ema * 100.0
                     );
                 }

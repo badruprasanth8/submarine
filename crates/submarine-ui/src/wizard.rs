@@ -55,6 +55,22 @@ impl crate::SubmarineApp {
         ui.add_space(12.0);
         match step {
             0 => {
+                // The product glyph as the welcome visual — first contact
+                // should look like a product, not a form. Breathing gently:
+                // the motion grammar that runs through the whole app.
+                {
+                    let now = std::time::Instant::now();
+                    let phase = crate::anim::breathe(now, self.anim_epoch, 3.2);
+                    crate::widgets::hero_ring(
+                        ui,
+                        crate::widgets::HeroMode::Active,
+                        phase,
+                        0.0,
+                        "Submarine",
+                        "your voice, isolated",
+                    );
+                }
+                ui.add_space(8.0);
                 ui.label(
                     "Submarine isolates your voice from office noise and other \
                      people's voices in real time, and gives meeting apps a clean \
@@ -138,8 +154,30 @@ impl crate::SubmarineApp {
                 } else {
                     "Start recording"
                 };
+                if recording {
+                    // Same scan-progress grammar as the main panel: the
+                    // ring toward 15 s, live voice-reactive dot. First-run
+                    // users enroll here — the primary audience.
+                    let now = std::time::Instant::now();
+                    let elapsed = self
+                        .recorder_started_at
+                        .map(|start| now.duration_since(start).as_secs_f32())
+                        .unwrap_or(0.0);
+                    let target = 15.0f32;
+                    let pulse = crate::anim::breathe(now, self.anim_epoch, 1.6);
+                    crate::widgets::record_ring(
+                        ui,
+                        elapsed / target,
+                        pulse,
+                        self.meter_level,
+                        elapsed.min(target),
+                        target,
+                    );
+                    ui.add_space(6.0);
+                }
                 if ui.button(label).clicked() {
                     if recording {
+                        self.recorder_started_at = None;
                         if let Some(recorder) = self.recorder.take() {
                             let recorded = recorder.take_samples();
                             let source_rate = recorder.source_rate();
@@ -193,6 +231,7 @@ impl crate::SubmarineApp {
                             Ok(recorder) => {
                                 self.recording_device = self.settings.input_device.clone();
                                 self.recorder = Some(recorder);
+                                self.recorder_started_at = Some(std::time::Instant::now());
                                 self.enrollment_status = "recording… speak naturally".to_string();
                             }
                             Err(error) => {

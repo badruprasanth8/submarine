@@ -648,10 +648,6 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                         Ok(emb) => {
                             let c = submarine_core::speaker_verify::cosine(&emb, &state.reference);
                             let open = state.gate.update(c, 500);
-                            let target = if open { 1.0f32 } else { 0.0f32 };
-                            if target != state.level || (state.level - target).abs() > 0.01 {
-                                // ramp handled per-sample below; store target in gate state
-                            }
                             state.level = if open { 1.0 } else { 0.0 };
                         }
                         Err(_) => {}

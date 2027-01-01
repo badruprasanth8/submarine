@@ -94,6 +94,12 @@ impl Engine {
                 "SUBMARINE_NEURAL_CLEANUP",
                 if settings.neural_cleanup { "1" } else { "0" },
             )
+            .env(
+                "SUBMARINE_AUTO_ENROLL",
+                crate::enrollment::auto_enrollment_path_for(settings.input_device.as_deref())
+                    .to_string_lossy()
+                    .into_owned(),
+            )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if !cfg!(target_os = "linux") {

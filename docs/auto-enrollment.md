@@ -70,3 +70,43 @@ dominance protect the common case.
 - Voiceprint-consistency-gated continuous refinement (compare candidate
   speech against the established voiceprint before refining — the correct
   long-term replacement for the time-based freeze)
+
+## Continual learning and persistence (v0.6.x)
+
+Auto mode no longer resets every launch. The refined voiceprint is written
+to a per-device slot (`enrollment_auto_dev_<hash>.wav`, next to explicit
+enrollments) at bootstrap and at every refinement. On the next engine start
+the persisted voiceprint loads as the starting conditioning — full isolation
+from the first frame, no re-learning — and refinement continues on top of it.
+Learning therefore compounds across sessions instead of restarting.
+
+Refinement is continual: after bootstrap the worker keeps a rolling 60 s
+window of input plus extraction output, and every 90 s re-enrolls from the
+best-confidence windows. More accumulated speech means better odds of
+windows where the target voice is free of overlapping interferers — and
+enrollment-window cleanliness, not length, is the measured lever (longer
+enrollments measured neutral-to-worse: 3 s -13.3 dB vs 6/9/15 s -5/-8/-8 dB
+interferer suppression on the office-babble gate fixture).
+
+Per-device keying matches explicit enrollment: what the Bluetooth mic
+teaches never overwrites what the wired mic taught.
+
+### Why this is not the rejected adaptation pipeline
+
+docs/enrollment-adaptation.md measured continual adaptation of an
+*already-good explicit enrollment* and found nothing to gain — enrollment
+quality was not the bottleneck there. Auto mode inverted the premise: the
+initial voiceprint is learned from noisy first-use speech, measurably far
+below explicit quality (-23.4 dB vs -42.0 dB interferer rejection in the
+brutal test). Refinement targets exactly that gap — the case the adaptation
+verdict did not cover. Safety properties carry over: refinement selects
+windows by extraction confidence but enrolls from the *original mixture*,
+so extraction artifacts never recycle into the voiceprint, and the freeze
+still prevents interferer re-learning during the cold start.
+
+### Known cost
+
+Re-enrollment runs one enroll pass on the audio worker thread every 90 s —
+the same stall the bootstrap already performs once. If underrun logging
+shows glitches correlated with `autoenroll_state=refined`, the refinement
+interval is the first knob to raise.

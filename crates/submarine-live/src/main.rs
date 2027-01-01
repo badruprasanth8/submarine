@@ -320,7 +320,34 @@ fn main() -> Result<()> {
             inference_threads,
         )?)
     };
+    // Continual-learning continuity: in auto mode, a previously persisted
+    // auto-learned voiceprint (SUBMARINE_AUTO_ENROLL path) initializes the
+    // stream — full isolation from the first frame instead of re-learning
+    // every launch — while the worker keeps refining and rewriting it.
+    let auto_persist_path = std::env::var("SUBMARINE_AUTO_ENROLL").unwrap_or_default();
     let mut streams = Vec::new();
+    if auto_enroll && !auto_persist_path.is_empty() {
+        let persisted = Path::new(&auto_persist_path);
+        if persisted.exists() {
+            match read_wav(persisted)
+                .map_err(anyhow::Error::from)
+                .and_then(|audio| fit_enrollment_phrases(&audio).map_err(anyhow::Error::from))
+            {
+                Ok(sample) => {
+                    if let Some(model_ref) = model.as_mut() {
+                        match IsolationStream::new(model_ref, &sample) {
+                            Ok(stream) => {
+                                streams.push(stream);
+                                println!("autoenroll_state=resumed");
+                            }
+                            Err(err) => println!("autoenroll_resume_error={err}"),
+                        }
+                    }
+                }
+                Err(err) => println!("autoenroll_resume_error={err}"),
+            }
+        }
+    }
     for path in &enrollment_paths {
         let audio = read_wav(Path::new(path.trim()))?;
         let sample = fit_enrollment_phrases(&audio)?;
@@ -420,6 +447,7 @@ fn main() -> Result<()> {
         output_capacity,
         bluetooth_detected,
         auto_enroll,
+        auto_persist_path: auto_persist_path.clone(),
         input_rx,
         output_tx,
         monitor: monitor_tx,

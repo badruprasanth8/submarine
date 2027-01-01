@@ -167,6 +167,20 @@ pub(crate) fn enrollment_path_for(device: Option<&str>) -> PathBuf {
     enrollment_path()
 }
 
+/// The continually refined auto-learned voiceprint for a device. Written by
+/// the engine as it learns (never by recording), keyed per input device like
+/// explicit enrollments — learning on the Bluetooth mic must not overwrite
+/// what the wired mic taught it.
+pub(crate) fn auto_enrollment_path_for(device: Option<&str>) -> PathBuf {
+    let dir = private_config_dir();
+    if let Some(name) = device {
+        if name != "default" && !name.is_empty() {
+            return dir.join(format!("enrollment_auto_dev_{}.wav", device_key(name)));
+        }
+    }
+    dir.join("enrollment_auto.wav")
+}
+
 /// Where a new enrollment recording belongs: the device-specific slot when
 /// recording through an explicitly selected device, the shared default
 /// otherwise. Recording on a new mic never overwrites the enrollment made
@@ -425,6 +439,11 @@ pub(crate) fn enrollment_argument(mode: IsolationMode, device: Option<&str>) -> 
             if path.exists() {
                 path
             } else {
+                // "auto" covers both cold start and continuity: when a
+                // voiceprint the engine auto-learned on this device in an
+                // earlier session exists at auto_enrollment_path_for(), the
+                // engine itself loads it as the starting conditioning and
+                // keeps refining it — learning compounds across restarts.
                 PathBuf::from("auto")
             }
         }

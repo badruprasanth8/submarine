@@ -54,9 +54,13 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
 
 /// Write mono f32 samples as a 16-bit PCM wav at the model rate.
 pub fn write_wav(path: &Path, samples: &[f32]) -> Result<()> {
+    write_wav_rate(path, samples, SAMPLE_RATE as u32)
+}
+
+pub fn write_wav_rate(path: &Path, samples: &[f32], rate: u32) -> Result<()> {
     let spec = hound::WavSpec {
         channels: 1,
-        sample_rate: SAMPLE_RATE as u32,
+        sample_rate: rate,
         bits_per_sample: 32,
         sample_format: hound::SampleFormat::Float,
     };

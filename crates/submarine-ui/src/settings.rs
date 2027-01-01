@@ -92,7 +92,12 @@ pub(crate) fn default_strength() -> u32 {
 }
 
 fn default_enrichment() -> bool {
-    true
+    // Default-off since the chain-stage fidelity measurement: enrichment is
+    // the single largest destroyer of voice naturalness in the pipeline
+    // (voice fidelity in the realistic-office mix drops from 8.3 dB with the
+    // chain minus enrichment to -0.6 dB with it, while buying only ~2 dB of
+    // interferer rejection — a measured net negative). Kept as an opt-in.
+    false
 }
 
 impl Default for Settings {
@@ -106,7 +111,7 @@ impl Default for Settings {
             minimize_to_tray: true,
             strength: 100,
             monitor: false,
-            enrichment: true,
+            enrichment: false,
             // Default-on since the fidelity measurement: neural cleanup is
             // not merely leak removal — it repairs voice naturalness by
             // +3.7 dB voice-frame fidelity on the brutal-office fixture

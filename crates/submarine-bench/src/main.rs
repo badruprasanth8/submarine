@@ -4,7 +4,7 @@ use std::time::Instant;
 use submarine_core::{
     IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
     fit_enrollment_phrases, read_wav, resolve_available_chunk_file, resolve_profile_plan,
-    write_wav,
+    write_wav, write_wav_rate,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -238,8 +238,50 @@ fn main() -> Result<()> {
     for frame in out.chunks_mut(1024) {
         gain.apply(frame);
     }
+    // Offline full-chain mode (SUBMARINE_FULL_CHAIN=1): replicate the live
+    // engine's exact post-extraction pipeline — enrichment, spectral
+    // postfilter, resample to 48 kHz, neural cleanup — so audio-quality
+    // comparisons can run without the real-time constraint. Live-rig
+    // recordings on weak/shared VMs suffer overload dropouts that make the
+    // product sound broken (input_dropped/underruns in the fixture logs);
+    // offline processing isolates the chain's true sonic character.
+    if std::env::var("SUBMARINE_FULL_CHAIN")
+        .map(|value| matches!(value.as_str(), "1" | "on"))
+        .unwrap_or(false)
+    {
+        let mut enrich = submarine_core::enrich::EnrichmentChain::from_environment();
+        enrich.process(&mut out);
+        let mut suppressor =
+            submarine_core::denoise::SpectralNoiseSuppressor::new(SAMPLE_RATE as u32);
+        let mut filtered = Vec::with_capacity(out.len());
+        suppressor.process(&out, &mut filtered);
+        filtered.resize(out.len(), 0.0);
+        out = filtered;
+        // Neural cleanup runs at 48 kHz — resample the 16 kHz chain output.
+        let target_rate = submarine_core::neural_cleanup::NEURAL_CLEANUP_RATE as usize;
+        let mut resampler = submarine_core::resample::FixedOutputSincResampler::new(
+            SAMPLE_RATE as u32,
+            target_rate as u32,
+            target_rate / 100,
+        )?;
+        let mut upsampled = Vec::new();
+        resampler.process(&out, &mut upsampled)?;
+        let mut cleanup = submarine_core::neural_cleanup::NeuralCleanup::new(30.0)?;
+        let mut cleaned = Vec::with_capacity(upsampled.len());
+        cleanup.process(&upsampled, &mut cleaned)?;
+        out = cleaned;
+        println!("full_chain=on output_rate=48000");
+    }
     let elapsed = started.elapsed().as_secs_f32();
-    write_wav(Path::new(out_path), &out)?;
+    let write_rate = if std::env::var("SUBMARINE_FULL_CHAIN")
+        .map(|value| matches!(value.as_str(), "1" | "on"))
+        .unwrap_or(false)
+    {
+        48000
+    } else {
+        SAMPLE_RATE as u32
+    };
+    write_wav_rate(Path::new(out_path), &out, write_rate)?;
 
     let summary = streams[0].stats().summary();
     println!("duration_s={:.3}", mix.len() as f32 / SAMPLE_RATE as f32);

@@ -115,7 +115,6 @@ impl Engine {
         {
             command.env("SUBMARINE_INPUT_DEVICE", device);
         }
-        }
         // Krisp-parity device setup: when the cable is the output target,
         // make it the Windows default microphone so meeting apps following
         // the system default use Submarine with zero manual selection.

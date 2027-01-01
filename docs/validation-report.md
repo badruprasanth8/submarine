@@ -34,9 +34,9 @@ voiceprint isolation only when competing voices are present) is designed
 to avoid paying. Priority ordering stands: gating first, transparency
 second.
 
-Distribution insight: leak is bimodal — 71% of recordings with a secondary-speaker
-segment leak ZERO background words at all. Where the chain locks on, removal is
-complete.
+Distribution insight: leak is bimodal — recordings leaking zero background
+words at all: 36% raw, 86% Krisp VI 2.5, **71% Submarine**. Where the chain
+locks on, removal is complete; the gap to 86% is again target-absent gating.
 
 ## Benchmarks used
 

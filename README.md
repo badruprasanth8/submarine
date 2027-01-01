@@ -1,5 +1,15 @@
 # Submarine
 
+**Your colleagues are not noise.** Noise cancellers — Krisp, NVIDIA Broadcast, the ones built into Zoom and Teams — treat every voice as speech worth keeping: yours comes through, but so does the colleague behind you, because architecturally they cannot tell voices apart. Submarine learns **your** voice and removes everyone else's. Open source, on-device, no account, zero setup.
+
+Validated on Krisp's own published benchmark — 265 real office/call-center recordings, scored with the published method against Krisp's paid flagship ([full report](docs/validation-report.md)):
+
+| scenario | raw audio | Krisp VI 2.5 | Submarine (free, zero-setup) |
+|---|---|---|---|
+| call center — corpus WER | 29.8% | 11.2% | **13.5%** |
+| work — corpus WER | 31.0% | 7.4% | 15.3% |
+| recordings leaking zero background words | 36% | 86% | **71%** |
+
 Submarine is an open-source, local-first, real-time voice isolation microphone for loud shared workspaces.
 
 The goal is not ordinary noise suppression. The target product keeps the enrolled user's voice while reducing keyboard noise, room noise, reverberation, and nearby human speech, then exposes the cleaned audio as a normal virtual microphone for Zoom, Teams, browsers, and recording apps.

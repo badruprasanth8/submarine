@@ -129,6 +129,11 @@ pub(crate) struct VerifyState {
     since_score: usize,
     gate: submarine_core::speaker_verify::PresenceGate,
     level: f32,
+    /// Cosines collected in the seconds right after arming, while the target
+    /// is certainly still speaking — the enrollment-time calibration material
+    /// for the gate thresholds (issue #223).
+    cal_samples: Vec<f32>,
+    cal_until: Option<std::time::Instant>,
 }
 
 const VERIFY_WIN: usize = 2 * SAMPLE_RATE;
@@ -155,6 +160,8 @@ pub(crate) fn build_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyStat
                     ring: std::collections::VecDeque::with_capacity(VERIFY_WIN + VERIFY_HOP),
                     since_score: 0,
                     gate: submarine_core::speaker_verify::PresenceGate::new(),
+                    cal_samples: Vec::new(),
+                    cal_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(10)),
                     level: 1.0,
                 })
             }
@@ -648,6 +655,23 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                         Ok(emb) => {
                             let c = submarine_core::speaker_verify::cosine(&emb, &state.reference);
                             let open = state.gate.update(c, 500);
+                            if let Some(deadline) = state.cal_until {
+                                if std::time::Instant::now() < deadline {
+                                    // Only open-gate samples reflect real target
+                                    // speech; a closed gate means silence or
+                                    // interferer, neither of which calibrates.
+                                    if open {
+                                        state.cal_samples.push(c);
+                                    }
+                                } else {
+                                    state.gate.calibrate(&state.cal_samples);
+                                    println!(
+                                        "verify_calibrated samples={} ",
+                                        state.cal_samples.len()
+                                    );
+                                    state.cal_until = None;
+                                }
+                            }
                             state.level = if open { 1.0 } else { 0.0 };
                         }
                         Err(_) => {}

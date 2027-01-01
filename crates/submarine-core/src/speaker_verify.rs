@@ -241,6 +241,31 @@ impl PresenceGate {
         }
     }
 
+    /// Calibrate open/close thresholds from cosine samples of known-target
+    /// output speech, measured on the user's own mic and conditions. A fixed
+    /// threshold false-closes on acoustics the defaults never saw — phone-like
+    /// or very quiet speech scored 6%→98% WER damage in benchmark simulation
+    /// (issue #223). The enrollment-time distribution is the only honest
+    /// reference for what "target present" looks like on this device.
+    ///
+    /// `samples` are cosines collected while the target was certainly speaking
+    /// (the seconds right after an enrollment or refinement). Too few samples
+    /// or a silent user leaves the defaults in place.
+    pub fn calibrate(&mut self, samples: &[f32]) {
+        if samples.len() < 4 {
+            return;
+        }
+        let mut sorted = samples.to_vec();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let p25 = sorted[sorted.len() / 4];
+        // Sweep-measured margins on the 265-file benchmark: p25-0.15 floored at
+        // 0.35 beat every fixed threshold in every scenario.
+        self.open_cosine = (p25 - 0.15).max(0.35);
+        self.close_cosine = self.open_cosine - 0.1;
+        self.above_ms = 0;
+        self.below_ms = 0;
+    }
+
     /// Advance the machine with the cosine of one analysis window.
     /// `window_hop_ms` is how much new audio the window covers.
     /// Opens after 300ms above open_cosine, closes after 500ms below close_cosine.
@@ -285,6 +310,23 @@ mod tests {
         let frames = FbankExtractor::n_frames(16000);
         assert_eq!(frames, (16000 - FFT_LEN) / HOP + 1);
         assert_eq!(feats.len(), frames * MEL_BINS);
+    }
+
+    #[test]
+    fn gate_calibration_adapts_thresholds() {
+        let mut g = PresenceGate::new();
+        // phone-like enrollment: target cosines cluster at 0.45-0.55 —
+        // default 0.55 open threshold would false-close constantly.
+        g.calibrate(&[0.45, 0.5, 0.52, 0.55, 0.48, 0.51, 0.53, 0.49]);
+        // p25 of sorted [0.45,0.48,0.49,0.5,0.51,0.52,0.53,0.55] idx2 = 0.49
+        // open = 0.49-0.15 = 0.34 -> floored to 0.35; close = 0.25
+        assert!((g.open_cosine - 0.35).abs() < 1e-6);
+        // 0.4 now counts as target-present, would not with defaults
+        assert!(g.update(0.4, 500));
+        // too few samples: defaults retained
+        let mut g2 = PresenceGate::new();
+        g2.calibrate(&[0.5, 0.5]);
+        assert!((g2.open_cosine - 0.55).abs() < 1e-6);
     }
 
     #[test]

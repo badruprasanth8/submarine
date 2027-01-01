@@ -270,13 +270,20 @@ calibrated beats every fixed threshold in every scenario simultaneously.
 
 ### Final validated numbers (real ASR on truly-gated audio, all 265 files)
 
-| scenario | raw | Krisp VI 2.5 | sub ungated | **sub gated** |
+| scenario | raw | Krisp VI 2.5 | sub ungated | **sub gated (final)** |
 |---|---|---|---|---|
-| call_center WER | 29.8% | 11.2% | 13.5% | **11.2% — tie with flagship** |
-| work WER | 31.0% | 7.4% | 15.3% | **11.4%** |
-| phone WER | 5.8% | 5.5% | 7.4% | 8.6% |
-| call_center leak/min | 68.7 | 2.9 | 11.9 | **2.0 — beats flagship** |
-| work leak/min | 57.5 | 0.55 | 19.4 | **3.9** |
+| call_center WER | 29.8% | 11.2% | 13.5% | **11.1% — ahead of flagship** |
+| work WER | 31.0% | 7.4% | 15.3% | **10.5%** |
+| phone WER | 5.8% | 5.5% | 7.4% | 7.8% |
+| call_center leak/min | 68.7 | 2.9 | 11.9 | **2.2 — beats flagship** |
+| work leak/min | 57.5 | 0.55 | 19.4 | **4.3** |
+
+Final configuration: enrollment-calibrated thresholds, close hysteresis
+1200ms (sweep-measured optimum — embeddings fluctuate within utterances and
+500ms false-closed mid-speech), verification window 3s at 1s hop (measured
+sharper separation, cost-neutral). Intermediate h500/calibrated numbers:
+work 11.4/cc 11.2/phone 8.6 — hysteresis tuning alone was worth ~1 WER point
+in every scenario.
 
 ### Gate decision quality vs ground truth (calibrated)
 

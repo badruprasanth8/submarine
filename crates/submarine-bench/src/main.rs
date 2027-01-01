@@ -223,8 +223,16 @@ fn main() -> Result<()> {
         .map(|value| matches!(value.as_str(), "1" | "on"))
         .unwrap_or(false)
     {
+        let alpha: f32 = std::env::var("SUBMARINE_POST_ALPHA")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6.0);
+        let floor: f32 = std::env::var("SUBMARINE_POST_FLOOR")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.1);
         let mut suppressor =
-            submarine_core::denoise::SpectralNoiseSuppressor::new(SAMPLE_RATE as u32);
+            submarine_core::denoise::SpectralNoiseSuppressor::tuned(SAMPLE_RATE as u32, alpha, floor);
         let mut denoised = Vec::with_capacity(out.len());
         suppressor.process(&out, &mut denoised);
         // Streaming latency means the tail is still inside the suppressor;

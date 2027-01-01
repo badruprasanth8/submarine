@@ -419,8 +419,16 @@ fn main() -> Result<()> {
     // low-level babble rather than a separable voice. Runs at the model's
     // native 16 kHz before the output resample. The suppressor is streaming
     // and adds one window of latency (~20 ms), documented in office-babble.
+    // Tuned aggressiveness, measured sweep in docs/cleanup-tradeoff.md:
+    // the alpha-6 default cost 4-7 dB of clean-voice naturalness for
+    // ~0.2 dB of audible leak benefit. 2.0/0.3 keeps most of the bed-noise
+    // benefit at a third of the naturalness cost. The passthrough-mode
+    // suppressor keeps the aggressive defaults — noise removal is its
+    // entire job there.
     let isolation_postfilter = if !passthrough {
-        Some(submarine_core::denoise::SpectralNoiseSuppressor::new(16000))
+        Some(submarine_core::denoise::SpectralNoiseSuppressor::tuned(
+            16000, 2.0, 0.3,
+        ))
     } else {
         None
     };

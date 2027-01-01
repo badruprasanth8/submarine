@@ -5,6 +5,8 @@
 //! drives the `submarine-live` engine as a child process and parses its
 //! machine-readable output lines for status.
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};

@@ -102,10 +102,19 @@ impl Engine {
             )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // The engine is a console-subsystem executable; without this flag
+        // Windows opens a visible console window for it beside the GUI.
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         if !cfg!(target_os = "linux")
             && let Some(device) = &settings.input_device
         {
             command.env("SUBMARINE_INPUT_DEVICE", device);
+        }
         }
         let mut child = command.spawn()?;
         let (tx, rx) = mpsc::channel();

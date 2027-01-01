@@ -155,13 +155,14 @@ fn device_key(device: &str) -> String {
 /// the shared default enrollment.wav is the fallback so legacy setups and
 /// the no-explicit-device path keep working unchanged.
 pub(crate) fn enrollment_path_for(device: Option<&str>) -> PathBuf {
-    if let Some(name) = device {
-        if name != "default" && !name.is_empty() {
-            let dir = private_config_dir();
-            let slot = dir.join(format!("enrollment_dev_{}.wav", device_key(name)));
-            if slot.exists() {
-                return slot;
-            }
+    if let Some(name) = device
+        && name != "default"
+        && !name.is_empty()
+    {
+        let dir = private_config_dir();
+        let slot = dir.join(format!("enrollment_dev_{}.wav", device_key(name)));
+        if slot.exists() {
+            return slot;
         }
     }
     enrollment_path()
@@ -173,10 +174,11 @@ pub(crate) fn enrollment_path_for(device: Option<&str>) -> PathBuf {
 /// what the wired mic taught it.
 pub(crate) fn auto_enrollment_path_for(device: Option<&str>) -> PathBuf {
     let dir = private_config_dir();
-    if let Some(name) = device {
-        if name != "default" && !name.is_empty() {
-            return dir.join(format!("enrollment_auto_dev_{}.wav", device_key(name)));
-        }
+    if let Some(name) = device
+        && name != "default"
+        && !name.is_empty()
+    {
+        return dir.join(format!("enrollment_auto_dev_{}.wav", device_key(name)));
     }
     dir.join("enrollment_auto.wav")
 }
@@ -186,11 +188,12 @@ pub(crate) fn auto_enrollment_path_for(device: Option<&str>) -> PathBuf {
 /// otherwise. Recording on a new mic never overwrites the enrollment made
 /// on another — switching back restores the better match automatically.
 pub(crate) fn enrollment_write_path(device: Option<&str>) -> PathBuf {
-    if let Some(name) = device {
-        if name != "default" && !name.is_empty() {
-            let dir = private_config_dir();
-            return dir.join(format!("enrollment_dev_{}.wav", device_key(name)));
-        }
+    if let Some(name) = device
+        && name != "default"
+        && !name.is_empty()
+    {
+        let dir = private_config_dir();
+        return dir.join(format!("enrollment_dev_{}.wav", device_key(name)));
     }
     enrollment_path()
 }
@@ -425,7 +428,6 @@ pub(crate) fn resample_linear(samples: &[f32], from_rate: usize, to_rate: usize)
 /// only "default"/"pulse" — individual sources are invisible to it — so the
 /// isolated side falls back to a parec subprocess, the same mechanism the
 /// validation harness uses.
-
 pub(crate) fn enrollment_argument(mode: IsolationMode, device: Option<&str>) -> PathBuf {
     match mode {
         IsolationMode::Individual => {
@@ -485,10 +487,10 @@ pub(crate) fn model_files_missing() -> bool {
     // Mirror the engine resolver exactly: a nonempty MODEL_DIR wins
     // outright — the engine never falls back from it, so neither may the
     // check, or a broken override would be masked by a fallback copy.
-    if let Ok(explicit) = std::env::var("MODEL_DIR") {
-        if !explicit.is_empty() {
-            return !PathBuf::from(explicit).join("enroll_fp16.onnx").exists();
-        }
+    if let Ok(explicit) = std::env::var("MODEL_DIR")
+        && !explicit.is_empty()
+    {
+        return !PathBuf::from(explicit).join("enroll_fp16.onnx").exists();
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()

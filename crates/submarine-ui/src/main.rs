@@ -268,10 +268,10 @@ impl SubmarineApp {
         app
     }
 
-    /// Everything needed to reproduce a support report without asking the
-    /// user command-line questions: versions, platform, settings, engine
-    /// state and the recent engine log. Audio content is never included —
-    /// device names and file presence only.
+    // Everything needed to reproduce a support report without asking the
+    // user command-line questions: versions, platform, settings, engine
+    // state and the recent engine log. Audio content is never included —
+    // device names and file presence only.
 
     /// Live microphone level while enrolling: the user must see their voice
     /// move the bar before trusting that the enrollment captured anything.
@@ -357,9 +357,9 @@ impl SubmarineApp {
 
 impl SubmarineApp {}
 
-/// Resolves the enrollment argument for the engine from the isolation mode:
-/// individual uses the single enrollment, group comma-joins every enrolled
-/// member recording, group-no-filter uses the engine's passthrough mode.
+// Resolves the enrollment argument for the engine from the isolation mode:
+// individual uses the single enrollment, group comma-joins every enrolled
+// member recording, group-no-filter uses the engine's passthrough mode.
 
 /// The egui context published on the first frame so the instance-raise
 /// thread can wake the event loop even while the window sits hidden.

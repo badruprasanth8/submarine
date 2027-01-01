@@ -88,7 +88,7 @@ pub(crate) fn success_check(ui: &mut egui::Ui, t: f32) -> bool {
     let radius = diameter / 2.0 * scale - 4.0;
     let green = crate::theme::green().gamma_multiply(alpha as f32 / 255.0);
     ui.painter()
-        .circle_stroke(center, radius, egui::Stroke::new(4.5, green));
+        .circle_stroke(center, radius, egui::Stroke::new(4.5_f32, green));
     // Checkmark strokes in over the middle half-second.
     let draw_t = ((t - 0.25) / 0.5).clamp(0.0, 1.0);
     if draw_t > 0.0 {
@@ -106,7 +106,7 @@ pub(crate) fn success_check(ui: &mut egui::Ui, t: f32) -> bool {
             points.push(p2 + (p3 - p2) * second);
         }
         ui.painter()
-            .add(egui::Shape::line(points, egui::Stroke::new(4.0, green)));
+            .add(egui::Shape::line(points, egui::Stroke::new(4.0_f32, green)));
     }
     true
 }
@@ -296,7 +296,7 @@ pub(crate) fn hero_ring(
     painter.circle_stroke(
         center,
         radius,
-        egui::Stroke::new(5.0, crate::theme::meter_track()),
+        egui::Stroke::new(5.0_f32, crate::theme::meter_track()),
     );
 
     match mode {
@@ -309,11 +309,11 @@ pub(crate) fn hero_ring(
                 center,
                 radius + 6.0,
                 egui::Stroke::new(
-                    7.0,
+                    7.0_f32,
                     ring_color.gamma_multiply(glow_alpha as f32 / 255.0 * 0.4),
                 ),
             );
-            painter.circle_stroke(center, radius, egui::Stroke::new(6.5, ring_color));
+            painter.circle_stroke(center, radius, egui::Stroke::new(6.5_f32, ring_color));
             // The scan: a bright segment orbiting slowly — the antivirus
             // grammar for "actively working right now", not just on. Kept
             // subtle: a highlight, not a second spinner.
@@ -329,7 +329,7 @@ pub(crate) fn hero_ring(
             // scan was invisible in the light theme (E2E visual defect).
             painter.add(egui::epaint::PathShape::line(
                 points,
-                egui::Stroke::new(6.5, ring_color.gamma_multiply(1.6)),
+                egui::Stroke::new(6.5_f32, ring_color.gamma_multiply(1.6)),
             ));
         }
         HeroMode::Transition => {
@@ -344,14 +344,14 @@ pub(crate) fn hero_ring(
             }
             painter.add(egui::epaint::PathShape::line(
                 points,
-                egui::Stroke::new(6.5, ring_color),
+                egui::Stroke::new(6.5_f32, ring_color),
             ));
         }
         HeroMode::Off => {
             painter.circle_stroke(
                 center,
                 radius,
-                egui::Stroke::new(5.0, ring_color.gamma_multiply(0.45)),
+                egui::Stroke::new(5.0_f32, ring_color.gamma_multiply(0.45)),
             );
         }
         HeroMode::Error => {
@@ -359,7 +359,7 @@ pub(crate) fn hero_ring(
             painter.circle_stroke(
                 center,
                 radius,
-                egui::Stroke::new(6.5, ring_color.gamma_multiply(alpha as f32 / 255.0)),
+                egui::Stroke::new(6.5_f32, ring_color.gamma_multiply(alpha as f32 / 255.0)),
             );
         }
     }
@@ -406,7 +406,7 @@ pub(crate) fn record_ring(
     painter.circle_stroke(
         center,
         radius,
-        egui::Stroke::new(4.5, crate::theme::meter_track()),
+        egui::Stroke::new(4.5_f32, crate::theme::meter_track()),
     );
 
     // Progress arc clockwise from the top.
@@ -420,7 +420,7 @@ pub(crate) fn record_ring(
         }
         painter.add(egui::epaint::PathShape::line(
             points,
-            egui::Stroke::new(4.5, crate::theme::blue()),
+            egui::Stroke::new(4.5_f32, crate::theme::blue()),
         ));
     }
 

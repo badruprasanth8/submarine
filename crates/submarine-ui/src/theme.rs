@@ -27,12 +27,6 @@ fn pick(light: (u8, u8, u8), dark: (u8, u8, u8)) -> egui::Color32 {
 pub(crate) fn blue() -> egui::Color32 {
     pick((45, 140, 255), (92, 170, 255))
 }
-pub(crate) fn blue_hover() -> egui::Color32 {
-    pick((38, 129, 242), (110, 182, 255))
-}
-pub(crate) fn blue_pressed() -> egui::Color32 {
-    pick((11, 92, 255), (70, 150, 240))
-}
 pub(crate) fn text_primary() -> egui::Color32 {
     pick((35, 35, 51), (232, 234, 242))
 }
@@ -234,14 +228,4 @@ pub(crate) fn heading(text: &str) -> egui::RichText {
 /// for anything that is not the primary read.
 pub(crate) fn secondary(text: impl Into<String>) -> egui::RichText {
     egui::RichText::new(text.into()).color(text_secondary())
-}
-
-/// Primary action button: blue fill, white label, soft radius.
-pub(crate) fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
-    ui.add(
-        egui::Button::new(egui::RichText::new(text).color(egui::Color32::WHITE))
-            .fill(blue())
-            .stroke(egui::Stroke::NONE)
-            .corner_radius(egui::CornerRadius::same(6)),
-    )
 }

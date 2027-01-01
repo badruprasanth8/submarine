@@ -45,7 +45,7 @@ fn read_any_wav(path: &Path) -> Result<(Vec<f32>, usize)> {
             for sample in reader.samples::<i32>() {
                 frame[index % channels] = (sample? as f32) / scale;
                 index += 1;
-                if index % channels == 0 {
+                if index.is_multiple_of(channels) {
                     let sum: f32 = frame.iter().sum();
                     frames.push(sum / channels as f32);
                     frame.fill(0.0);
@@ -58,7 +58,7 @@ fn read_any_wav(path: &Path) -> Result<(Vec<f32>, usize)> {
             for sample in reader.samples::<f32>() {
                 frame[index % channels] = sample?;
                 index += 1;
-                if index % channels == 0 {
+                if index.is_multiple_of(channels) {
                     let sum: f32 = frame.iter().sum();
                     frames.push(sum / channels as f32);
                     frame.fill(0.0);
@@ -80,13 +80,11 @@ pub(crate) fn read_any_audio(path: &Path) -> Result<(Vec<f32>, usize)> {
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.eq_ignore_ascii_case("wav"))
         .unwrap_or(false);
-    if is_wav {
-        if let Ok(parsed) = read_any_wav(path) {
-            return Ok(parsed);
-        }
-        // A wav hound cannot parse (extensible-format oddities) still gets
-        // the symphonia attempt below rather than an error.
+    if is_wav && let Ok(parsed) = read_any_wav(path) {
+        return Ok(parsed);
     }
+    // A wav hound cannot parse (extensible-format oddities) still gets
+    // the symphonia attempt below rather than an error.
     use symphonia::core::audio::SampleBuffer;
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::formats::FormatOptions;
@@ -116,11 +114,8 @@ pub(crate) fn read_any_audio(path: &Path) -> Result<(Vec<f32>, usize)> {
         .map_err(|e| anyhow!("no decoder for this codec: {e}"))?;
     let track_id = track.id;
     let mut mono: Vec<f32> = Vec::new();
-    loop {
-        let packet = match format.next_packet() {
-            Ok(packet) => packet,
-            Err(_) => break, // end of stream
-        };
+    // End-of-stream and decode errors both surface as Err from next_packet.
+    while let Ok(packet) = format.next_packet() {
         if packet.track_id() != track_id {
             continue;
         }

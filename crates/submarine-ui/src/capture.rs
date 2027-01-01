@@ -162,7 +162,6 @@ pub(crate) fn start_enrollment_recording(
 
 /// Generalized linear-interpolation resampling for UI-side audio (test
 /// captures, playback). Enrollment uses the 16 kHz wrapper below; the same
-
 pub(crate) enum Capture {
     Cpal(EnrollmentRecorder),
     Parec(ParecRecorder),
@@ -269,7 +268,7 @@ pub(crate) fn start_parec_recording(source_name: &str) -> anyhow::Result<ParecRe
                     let mut batch_clipped = 0u64;
                     let mut batch_total = 0u64;
                     if let Ok(mut guard) = writer.lock() {
-                        for chunk in buffer[..count].chunks_exact(4) {
+                        for chunk in buffer[..count].as_chunks::<4>().0 {
                             let sample =
                                 f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
                             batch_peak = batch_peak.max(sample.abs());
@@ -300,12 +299,12 @@ pub(crate) fn start_parec_recording(source_name: &str) -> anyhow::Result<ParecRe
 }
 
 pub(crate) fn start_capture(device_name: Option<&str>) -> anyhow::Result<Capture> {
-    if cfg!(target_os = "linux") {
-        if let Some(name) = device_name {
-            if name != "default" && !name.is_empty() {
-                return start_parec_recording(name).map(Capture::Parec);
-            }
-        }
+    if cfg!(target_os = "linux")
+        && let Some(name) = device_name
+        && name != "default"
+        && !name.is_empty()
+    {
+        return start_parec_recording(name).map(Capture::Parec);
     }
     start_enrollment_recording(device_name).map(Capture::Cpal)
 }

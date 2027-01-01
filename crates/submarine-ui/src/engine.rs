@@ -102,10 +102,10 @@ impl Engine {
             )
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        if !cfg!(target_os = "linux") {
-            if let Some(device) = &settings.input_device {
-                command.env("SUBMARINE_INPUT_DEVICE", device);
-            }
+        if !cfg!(target_os = "linux")
+            && let Some(device) = &settings.input_device
+        {
+            command.env("SUBMARINE_INPUT_DEVICE", device);
         }
         let mut child = command.spawn()?;
         let (tx, rx) = mpsc::channel();

@@ -5,7 +5,6 @@
 
 use crate::enrollment::friendly_input_warning;
 use crate::settings::IsolationMode;
-use crate::widgets::level_bar;
 use eframe::egui;
 
 impl crate::SubmarineApp {

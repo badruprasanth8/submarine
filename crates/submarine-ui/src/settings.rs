@@ -118,7 +118,14 @@ impl Default for Settings {
             // (6.5 -> 10.2 dB, docs/neural-cleanup.md). The cost is roughly
             // doubled inference CPU; weak hardware still can opt out here,
             // and the overload warning names this toggle as the lever.
-            neural_cleanup: true,
+            // Measured with the SVD extraction chain (Jan 2027): in
+            // target-present conditions cleanup buys only ~2 dB on the
+            // audible leak moments (p90 -34.8 vs -36.9 dBFS in target
+            // pauses) while costing 26.7 dB of voice naturalness on clean
+            // input (28.7 → 2.0 dB aligned fidelity) — a net-negative
+            // trade for most users. The loud-office crowd can opt back in;
+            // the toggle remains in Settings.
+            neural_cleanup: false,
             dark_mode: false,
             engine_enabled: false,
         }

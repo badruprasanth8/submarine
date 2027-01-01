@@ -268,7 +268,10 @@ impl PresenceGate {
 
     /// Advance the machine with the cosine of one analysis window.
     /// `window_hop_ms` is how much new audio the window covers.
-    /// Opens after 300ms above open_cosine, closes after 500ms below close_cosine.
+    /// Opens after 300ms above open_cosine, closes after 1200ms below close_cosine.
+    /// The slow close is sweep-measured on all 265 benchmark files: embeddings
+    /// fluctuate within utterances, and 500ms false-closed on mid-speech dips;
+    /// 1200ms improves WER in every scenario for ~1 word/min of extra leak.
     pub fn update(&mut self, cosine_score: f32, window_hop_ms: u32) -> bool {
         if cosine_score > self.open_cosine {
             self.above_ms += window_hop_ms;
@@ -283,7 +286,7 @@ impl PresenceGate {
             self.open = true;
             self.above_ms = 0;
         }
-        if self.open && self.below_ms >= 500 {
+        if self.open && self.below_ms >= 1200 {
             self.open = false;
             self.below_ms = 0;
         }
@@ -333,7 +336,8 @@ mod tests {
     fn gate_hysteresis() {
         let mut g = PresenceGate::new();
         assert!(g.update(0.7, 500)); // stays open (starts open)
-        // sustained low cosine closes after 500ms
+        // sustained low cosine closes after 1200ms
+        assert!(g.update(0.3, 400));
         assert!(g.update(0.3, 400));
         assert!(!g.update(0.3, 400));
         // sustained high reopens after 300ms

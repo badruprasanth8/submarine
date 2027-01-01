@@ -114,6 +114,62 @@ pub(crate) type WorkerOutput = (
     InputQuality,
 );
 
+/// Speaker-verification presence gate state (docs/validation-report.md):
+/// the extraction model can pass an interfering voice at full volume when
+/// the enrolled speaker is absent, so energy cannot detect target absence
+/// — but the embedded speaker identity can. The gate embeds sliding output
+/// windows with CAM++, compares against the enrollment voiceprint by cosine
+/// similarity, and silences output while the target is absent. Runs on the
+/// worker thread OUTSIDE any audio callback; cadence is one inference per
+/// hop of accumulated output (~80 ms per 2 s window on a modern core).
+pub(crate) struct VerifyState {
+    verifier: submarine_core::speaker_verify::SpeakerVerifier,
+    reference: Vec<f32>,
+    ring: std::collections::VecDeque<f32>,
+    since_score: usize,
+    gate: submarine_core::speaker_verify::PresenceGate,
+    level: f32,
+}
+
+const VERIFY_WIN: usize = 2 * SAMPLE_RATE;
+const VERIFY_HOP: usize = SAMPLE_RATE / 2;
+
+pub(crate) fn build_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyState> {
+    let model_path = std::env::var("SUBMARINE_SV_MODEL")
+        .unwrap_or_else(|_| "models/speaker-verification/campplus.onnx".to_string());
+    if !std::path::Path::new(&model_path).exists() {
+        eprintln!("verify_gate=off reason=model-missing path={model_path}");
+        return None;
+    }
+    let verifier = submarine_core::speaker_verify::SpeakerVerifier::load(
+        model.environment(),
+        std::path::Path::new(&model_path),
+    );
+    match verifier {
+        Ok(mut verifier) => match verifier.embedding(sample) {
+            Ok(reference) => {
+                println!("verify_gate=armed");
+                Some(VerifyState {
+                    verifier,
+                    reference,
+                    ring: std::collections::VecDeque::with_capacity(VERIFY_WIN + VERIFY_HOP),
+                    since_score: 0,
+                    gate: submarine_core::speaker_verify::PresenceGate::new(),
+                    level: 1.0,
+                })
+            }
+            Err(err) => {
+                eprintln!("verify_gate=off reason=reference-embedding-failed {err}");
+                None
+            }
+        },
+        Err(err) => {
+            eprintln!("verify_gate=off reason=load-failed {err}");
+            None
+        }
+    }
+}
+
 pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     let WorkerInput {
         mut model,
@@ -140,6 +196,17 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
         mut output_tx,
         mut monitor,
     } = input;
+    // Speaker-verification presence gate: default on for voice isolation,
+    // disabled explicitly. The reference voiceprint is (re)built whenever
+    // enrollment completes — auto-enrollment bootstrap and refinement both
+    // feed it. Explicit file enrollment carries no audio into the worker
+    // today, so the gate arms at the first bootstrap/refine event.
+    let verify_enabled = !matches!(
+        std::env::var("SUBMARINE_VERIFY_GATE").ok().as_deref(),
+        Some("0") | Some("off")
+    );
+    let mut verify: Option<VerifyState> = None;
+    let mut verify_smoothed: f32 = 1.0;
     // Passthrough keeps the microphone's native rate end to end so the
     // no-filter mode does not lose frequencies above 8 kHz. Auto-enroll
     // is the exception: it starts with no streams but must run at the
@@ -391,12 +458,19 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                         } else {
                             &learn_buf
                         };
-                        let enrolled = submarine_core::fit_enrollment_phrases(learn_source)
-                            .ok()
-                            .and_then(|sample| {
-                                let model_ref = model.as_mut()?;
-                                IsolationStream::new(model_ref, &sample).ok()
-                            });
+                        let enrolled_sample =
+                            submarine_core::fit_enrollment_phrases(learn_source).ok();
+                        if verify_enabled
+                            && verify.is_none()
+                            && let (Some(sample), Some(model_ref)) =
+                                (enrolled_sample.as_ref(), model.as_ref())
+                        {
+                            verify = build_verify(model_ref, sample);
+                        }
+                        let enrolled = enrolled_sample.and_then(|sample| {
+                            let model_ref = model.as_mut()?;
+                            IsolationStream::new(model_ref, &sample).ok()
+                        });
                         if let Some(stream) = enrolled {
                             streams.clear();
                             streams.push(stream);
@@ -473,10 +547,12 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                 if due_bootstrap || due_refine {
                     let input_snap = boot_input.clone();
                     let out_snap = boot_buf.clone();
+                    let mut refined_sample: Option<Vec<f32>> = None;
                     if let Some(model_ref) = model.as_mut()
                         && let Some((stream, sample)) =
                             confidence_reenroll(model_ref, &input_snap, &out_snap)
                     {
+                        refined_sample = Some(sample.clone());
                         streams.clear();
                         streams.push(stream);
                         if !bootstrapped {
@@ -484,6 +560,15 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                             println!("autoenroll_state=bootstrapped");
                         } else {
                             println!("autoenroll_state=refined");
+                        }
+                        if verify_enabled
+                            && let Some(sample) = refined_sample.take()
+                            && let Some(m) = model.as_ref()
+                        {
+                            // The refined voiceprint replaces the reference — a
+                            // stale reference would gate the very voice the
+                            // refinement learned.
+                            verify = build_verify(m, &sample);
                         }
                         last_refine = Instant::now();
                         if !auto_persist_path.is_empty() {
@@ -538,6 +623,54 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                         blended.push(strength * w + (1.0 - strength) * d);
                     }
                     rendered = blended;
+                }
+            }
+            // Target-presence gating on the 16 kHz isolation output, before
+            // the output resample and BEFORE OutputGain normalization — the
+            // gain makeup erases the level evidence downstream (measured,
+            // docs/validation-report.md). Identity is unaffected by gain,
+            // but the gate must still precede it so silenced regions stay
+            // silent instead of being re-amplified.
+            if !streams.is_empty()
+                && let Some(state) = verify.as_mut()
+            {
+                for &x in rendered.iter() {
+                    state.ring.push_back(x);
+                }
+                while state.ring.len() > VERIFY_WIN {
+                    state.ring.pop_front();
+                }
+                state.since_score += rendered.len();
+                if state.since_score >= VERIFY_HOP && state.ring.len() >= VERIFY_WIN {
+                    state.since_score = 0;
+                    let window: Vec<f32> = state.ring.iter().copied().collect();
+                    match state.verifier.embedding(&window) {
+                        Ok(emb) => {
+                            let c = submarine_core::speaker_verify::cosine(&emb, &state.reference);
+                            let open = state.gate.update(c, 500);
+                            let target = if open { 1.0f32 } else { 0.0f32 };
+                            if target != state.level || (state.level - target).abs() > 0.01 {
+                                // ramp handled per-sample below; store target in gate state
+                            }
+                            state.level = if open { 1.0 } else { 0.0 };
+                        }
+                        Err(_) => {}
+                    }
+                }
+                // Smooth 10ms per-sample ramp toward the gate level — hard
+                // discontinuities click audibly.
+                let step = 1.0 / (SAMPLE_RATE as f32 * 0.010);
+                // current smoothed gain travels in a running scalar
+                // stored in the gate state level field semantics: level is
+                // the TARGET; the smoothed value lives locally.
+                // Use the ring-independent smoothing state on the worker.
+                for x in rendered.iter_mut() {
+                    if verify_smoothed < state.level {
+                        verify_smoothed = (verify_smoothed + step).min(state.level);
+                    } else if verify_smoothed > state.level {
+                        verify_smoothed = (verify_smoothed - step).max(state.level);
+                    }
+                    *x *= verify_smoothed;
                 }
             }
             rendered_output.clear();

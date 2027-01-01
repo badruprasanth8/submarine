@@ -235,16 +235,41 @@ impl IsolationStream {
         // graphs cannot accept concatenated conditioning, so they keep the
         // single-phrase behavior exactly as before.
         let available = enrollment.len() / ENROLLMENT_SAMPLES;
-        let phrase_count = if model.supports_multiphrase() {
+        let multiphase = model.supports_multiphrase();
+        let phrase_count = if multiphase {
             available.min(5).max(1)
         } else {
             1
+        };
+        // Single-phrase graphs must condition on the loudest phrase, not the
+        // chronologically first: fit_enrollment_phrases returns its picks in
+        // recording order, and enrolling on a quiet or noisy first window
+        // measured far weaker interferer suppression (-4.9 dB on the
+        // office-babble gate vs -13.3 dB with a loud window, same model).
+        // Upstream's fit_sample does the same loud-window selection.
+        let first_phrase = if multiphase || available <= 1 {
+            0
+        } else {
+            (0..available)
+                .max_by(|a, b| {
+                    let energy = |index: usize| -> f32 {
+                        let begin = index * ENROLLMENT_SAMPLES;
+                        enrollment[begin..begin + ENROLLMENT_SAMPLES]
+                            .iter()
+                            .map(|x| x * x)
+                            .sum()
+                    };
+                    energy(*a)
+                        .partial_cmp(&energy(*b))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0)
         };
         let state_shape: Vec<usize> = model.state_shape().to_vec();
         let mut enroll_n_parts = Vec::new();
         let mut k_parts = Vec::new();
         let mut v_parts = Vec::new();
-        for phrase in 0..phrase_count {
+        for phrase in first_phrase..first_phrase + phrase_count {
             let begin = phrase * ENROLLMENT_SAMPLES;
             let sample = Array2::from_shape_vec(
                 (1, ENROLLMENT_SAMPLES),

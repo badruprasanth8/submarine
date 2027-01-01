@@ -16,6 +16,49 @@ use submarine_core::{FixedOutputSincResampler, IsolationStream, OutputGain, SAMP
 
 /// Everything the worker needs from the device-resolution prelude —
 /// moved, never shared, so the loop never contends with the outside.
+/// Confidence-weighted window selection for enrollment refinement: score
+/// 3-second windows of the extraction output by energy (windows where the
+/// current voiceprint found strong target voice), then pull those windows
+/// from the ORIGINAL mixture — extraction output itself recycles artifacts,
+/// the mixture carries the true voice spectrum. Returns the built stream
+/// and the sample it enrolled from, best-windows-first.
+pub(crate) fn confidence_reenroll(
+    model: &mut submarine_core::voxlock::VoxLock,
+    input_snap: &[f32],
+    out_snap: &[f32],
+) -> Option<(submarine_core::voxlock::IsolationStream, Vec<f32>)> {
+    use submarine_core::SAMPLE_RATE;
+    let phrase = 3 * SAMPLE_RATE;
+    let shared = input_snap.len().min(out_snap.len());
+    let phrases_avail = (shared / phrase).min(5);
+    if phrases_avail == 0 {
+        return None;
+    }
+    let input_tail = &input_snap[input_snap.len() - phrases_avail * phrase..];
+    let out_tail = &out_snap[out_snap.len() - phrases_avail * phrase..];
+    let mut scored: Vec<(usize, f32)> = (0..phrases_avail)
+        .map(|idx| {
+            let begin = idx * phrase;
+            let energy = out_tail[begin..begin + phrase]
+                .iter()
+                .map(|x| x * x)
+                .sum::<f32>();
+            (idx, energy)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let mut picked: Vec<usize> = scored.iter().map(|(idx, _)| *idx).collect();
+    picked.sort_unstable();
+    let mut sample = Vec::with_capacity(phrases_avail * phrase);
+    for idx in picked {
+        let begin = idx * phrase;
+        sample.extend_from_slice(&input_tail[begin..begin + phrase]);
+    }
+    IsolationStream::new(model, &sample)
+        .ok()
+        .map(|stream| (stream, sample))
+}
+
 pub(crate) struct WorkerInput {
     pub(crate) model: Option<VoxLock>,
     pub(crate) streams: Vec<IsolationStream>,
@@ -47,6 +90,10 @@ pub(crate) struct WorkerInput {
     /// the loudest at their own microphone), then hot-install the
     /// isolation stream mid-run. See docs/auto-enrollment.md.
     pub(crate) auto_enroll: bool,
+    /// Where the continually refined auto-learned voiceprint persists
+    /// (empty = no persistence). The file doubles as the next launch's
+    /// starting voiceprint, so learning compounds across sessions.
+    pub(crate) auto_persist_path: String,
     pub(crate) input_rx: rtrb::Consumer<f32>,
     pub(crate) output_tx: rtrb::Producer<f32>,
     /// Listen-to-yourself monitor: a second output tap into the user's
@@ -88,6 +135,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
         output_capacity,
         bluetooth_detected,
         auto_enroll,
+        auto_persist_path,
         mut input_rx,
         mut output_tx,
         mut monitor,
@@ -210,9 +258,15 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     // phrases as speech continues, silently raising isolation quality.
     let mut learn_buf: Vec<f32> = Vec::new();
     let learn_cap = SAMPLE_RATE * 30;
-    let mut phrases_installed = 0usize;
+    // A resumed voiceprint (persisted auto-learning from a previous
+    // session) starts with learning closed — the mixture-listening phase
+    // is for the cold start only — while confidence refinement keeps
+    // improving it. first_activation starts at worker start so refinement
+    // collection begins immediately rather than after a fresh install.
+    let resumed = auto_enroll && !streams.is_empty();
+    let mut phrases_installed = if resumed { 5 } else { 0 };
     let mut learn_eval_samples = 0usize;
-    let mut first_activation: Option<Instant> = None;
+    let mut first_activation: Option<Instant> = if resumed { Some(Instant::now()) } else { None };
     // Bootstrap refinement: the first voiceprint is learned from the raw
     // mixture, so interferer speech and noise are baked into it (measured
     // live: interferer rejection -25 dBFS vs -42 dBFS for a clean explicit
@@ -223,8 +277,12 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     // extracted voice, applied ~20 s after activation.
     let mut boot_buf: Vec<f32> = Vec::new();
     let mut boot_input: Vec<f32> = Vec::new();
-    let boot_cap = SAMPLE_RATE * 15;
-    let mut bootstrapped = false;
+    let boot_cap = SAMPLE_RATE * 60;
+    let boot_first = SAMPLE_RATE * 15;
+    let mut last_refine = Instant::now();
+    // Resumed voiceprints count as already bootstrapped: the first
+    // re-enrollment is a refinement, not a cold-start bootstrap.
+    let mut bootstrapped = resumed;
     // 30 s window: measured on continuous-speech mixes, ungated voice
     // density plateaus near 40%, so 15 s never reached the 5-phrase
     // enrollment quality ceiling; 30 s yields 4-5 phrases in practice.
@@ -391,7 +449,6 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
             let mut rendered = rendered.unwrap_or_default();
             if auto_enroll
                 && phrases_installed > 0
-                && !bootstrapped
                 && first_activation.is_some_and(|t| t.elapsed() > Duration::from_secs(4))
             {
                 boot_buf.extend_from_slice(&rendered);
@@ -401,52 +458,48 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                     boot_buf.drain(..excess);
                     boot_input.drain(..excess);
                 }
-                if boot_buf.len() >= boot_cap {
-                    bootstrapped = true;
-                    // Confidence-weighted re-enrollment: extraction output
-                    // of the first voiceprint is artifact-laden, so re-
-                    // enrolling from the output audio itself recycles the
-                    // contamination (measured: no rejection improvement).
-                    // Instead use the output only as a per-window confidence
-                    // signal — windows where extraction found strong target
-                    // voice — and pull those windows from the ORIGINAL
-                    // mixture, which carries the true voice spectrum.
+                // Bootstrap at 15s of material; then continually refine
+                // every 90s as more speech accumulates — more material
+                // means a better chance of windows where the target voice
+                // is clean of overlapping interferers, and enrollment
+                // window cleanliness is the measured lever (docs/
+                // model-comparison.md). Selection is confidence-weighted
+                // from the original mixture, which does not recycle
+                // extraction artifacts.
+                let due_refine = bootstrapped
+                    && boot_buf.len() >= SAMPLE_RATE * 30
+                    && last_refine.elapsed() > Duration::from_secs(90);
+                let due_bootstrap = !bootstrapped && boot_buf.len() >= boot_first;
+                if due_bootstrap || due_refine {
                     let input_snap = boot_input.clone();
-                    let phrase = 3 * SAMPLE_RATE;
-                    // Output lags input by the model prefill, so the two
-                    // buffers differ in length; score and slice over the
-                    // shared tail length or the indexing panics.
-                    let shared = input_snap.len().min(boot_buf.len());
-                    let phrases_avail = (shared / phrase).min(5);
-                    if phrases_avail > 0 {
-                        let input_tail = &input_snap[input_snap.len() - phrases_avail * phrase..];
-                        let out_tail = &boot_buf[boot_buf.len() - phrases_avail * phrase..];
-                        let mut scored: Vec<(usize, f32)> = (0..phrases_avail)
-                            .map(|idx| {
-                                let begin = idx * phrase;
-                                let energy = out_tail[begin..begin + phrase]
-                                    .iter()
-                                    .map(|x| x * x)
-                                    .sum::<f32>();
-                                (idx, energy)
-                            })
-                            .collect();
-                        scored.sort_by(|a, b| {
-                            b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal)
-                        });
-                        let mut picked: Vec<usize> = scored.iter().map(|(idx, _)| *idx).collect();
-                        picked.sort_unstable();
-                        let mut sample = Vec::with_capacity(phrases_avail * phrase);
-                        for idx in picked {
-                            let begin = idx * phrase;
-                            sample.extend_from_slice(&input_tail[begin..begin + phrase]);
-                        }
-                        let reenrolled =
-                            IsolationStream::new(model.as_mut().unwrap(), &sample).ok();
-                        if let Some(stream) = reenrolled {
+                    let out_snap = boot_buf.clone();
+                    if let Some(model_ref) = model.as_mut() {
+                        if let Some((stream, sample)) =
+                            confidence_reenroll(model_ref, &input_snap, &out_snap)
+                        {
                             streams.clear();
                             streams.push(stream);
-                            println!("autoenroll_state=bootstrapped phrases={phrases_avail}");
+                            if !bootstrapped {
+                                bootstrapped = true;
+                                println!("autoenroll_state=bootstrapped");
+                            } else {
+                                println!("autoenroll_state=refined");
+                            }
+                            last_refine = Instant::now();
+                            if !auto_persist_path.is_empty() {
+                                let path = std::path::Path::new(&auto_persist_path);
+                                if let Some(parent) = path.parent() {
+                                    let _ = std::fs::create_dir_all(parent);
+                                }
+                                match submarine_core::write_wav_rate(
+                                    path,
+                                    &sample,
+                                    SAMPLE_RATE as u32,
+                                ) {
+                                    Ok(()) => println!("autoenroll_state=persisted"),
+                                    Err(err) => println!("autoenroll_persist_error={err}"),
+                                }
+                            }
                         }
                     }
                 }

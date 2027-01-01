@@ -115,6 +115,18 @@ impl Engine {
         {
             command.env("SUBMARINE_INPUT_DEVICE", device);
         }
+        // Krisp-parity device setup: when the cable is the output target,
+        // make it the Windows default microphone so meeting apps following
+        // the system default use Submarine with zero manual selection.
+        // Best-effort on a side thread — failure leaves manual selection
+        // exactly as before, and the call is idempotent across restarts.
+        #[cfg(target_os = "windows")]
+        {
+            std::thread::spawn(|| {
+                if let Err(err) = crate::device_setup::set_cable_as_default_mic() {
+                    eprintln!("default-mic auto-setup skipped: {err}");
+                }
+            });
         }
         let mut child = command.spawn()?;
         let (tx, rx) = mpsc::channel();

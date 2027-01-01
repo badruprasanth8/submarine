@@ -16,6 +16,7 @@ use eframe::egui;
 mod anim;
 mod autostart;
 mod capture;
+mod device_setup;
 mod devices_ui;
 mod diagnostics;
 mod driver_install;

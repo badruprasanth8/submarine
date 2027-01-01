@@ -3803,6 +3803,7 @@ dependencies = [
  "serde_json",
  "submarine-core",
  "symphonia",
+ "windows 0.58.0",
 ]
 
 [[package]]

@@ -4,11 +4,12 @@
 
 Validated on Krisp's own published benchmark — 265 real office/call-center recordings, scored with the published method against Krisp's paid flagship ([full report](docs/validation-report.md)):
 
-| scenario | raw audio | Krisp VI 2.5 | Submarine (free, zero-setup) |
+| scenario | raw audio | Krisp VI 2.5 | Submarine v0.7 (free, zero-setup) |
 |---|---|---|---|
-| call center — corpus WER | 29.8% | 11.2% | **13.5%** |
-| work — corpus WER | 31.0% | 7.4% | 15.3% |
-| recordings leaking zero background words | 36% | 86% | **71%** |
+| call center — corpus WER | 29.8% | 11.2% | **11.1%** |
+| work — corpus WER | 31.0% | 7.4% | **10.5%** |
+| call center — leaked background words/min | 68.7 | 2.9 | **2.2** |
+| recordings leaking zero background words | 36% | 86% | **84%** |
 
 Submarine is an open-source, local-first, real-time voice isolation microphone for loud shared workspaces.
 

@@ -199,6 +199,26 @@ fn main() -> Result<()> {
     let packet = SAMPLE_RATE * packet_ms / 1000;
     let started = Instant::now();
     let mut out: Vec<f32> = Vec::with_capacity(mix.len());
+    // Target-presence ratio gate (SUBMARINE_GATE=1): the extraction output
+    // is strong relative to the input when the enrolled speaker is present
+    // and deeply suppressed when only interferers remain — the ratio is the
+    // presence signal, and it must be measured here, before OutputGain
+    // normalization erases it (measured in docs/validation-report.md: the
+    // post-chain levels no longer separate). Hysteresis: open after 100ms
+    // of ratio above OPEN_DB, close after 400ms below CLOSE_DB. Printed
+    // percentiles calibrate the thresholds per environment.
+    let gate_enabled = std::env::var("SUBMARINE_GATE")
+        .map(|v| matches!(v.as_str(), "1" | "on"))
+        .unwrap_or(false);
+    let gate_open_db: f32 = std::env::var("SUBMARINE_GATE_OPEN")
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(-8.0);
+    let gate_close_db: f32 = std::env::var("SUBMARINE_GATE_CLOSE")
+        .ok().and_then(|v| v.parse().ok()).unwrap_or(-13.0);
+    let mut gate_open = false;
+    let mut gate_above = 0usize;
+    let mut gate_below = 0usize;
+    let mut gate_ratios: Vec<f32> = Vec::new();
+    let mut gate_gain_env: Vec<f32> = Vec::new();
     for chunk in mix.chunks(packet) {
         let mut mixed_output: Option<Vec<f32>> = None;
         for stream in &mut streams {
@@ -212,7 +232,46 @@ fn main() -> Result<()> {
                 }
             }
         }
-        out.extend(mixed_output.unwrap_or_default());
+        let mut member = mixed_output.unwrap_or_default();
+        if gate_enabled && !member.is_empty() {
+            let in_e: f32 = chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32;
+            let out_e: f32 = member.iter().map(|x| x * x).sum::<f32>() / member.len() as f32;
+            let ratio = 10.0 * ((out_e + 1e-9) / (in_e + 1e-9)).log10();
+            gate_ratios.push(ratio);
+            if ratio > gate_open_db {
+                gate_above += 1;
+                gate_below = 0;
+            } else if ratio < gate_close_db {
+                gate_below += 1;
+                gate_above = 0;
+            } else {
+                gate_above = 0;
+                gate_below = 0;
+            }
+            let frames_per_packet = packet_ms.max(1);
+            if !gate_open && gate_above * frames_per_packet >= 100 {
+                gate_open = true;
+                gate_above = 0;
+            }
+            if gate_open && gate_below * frames_per_packet >= 400 {
+                gate_open = false;
+                gate_below = 0;
+            }
+            if let Ok(dump) = std::env::var("SUBMARINE_GATE_DUMP") {
+                use std::io::Write;
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dump) {
+                    let _ = writeln!(f, "{:.2}", ratio);
+                }
+            }
+            let g = if gate_open { 1.0f32 } else { 0.0f32 };
+            gate_gain_env.push(g);
+            if g == 0.0 {
+                for x in member.iter_mut() {
+                    *x = 0.0;
+                }
+            }
+        }
+        out.extend(member);
     }
     let mut flush_out: Option<Vec<f32>> = None;
     for stream in &mut streams {
@@ -302,6 +361,18 @@ fn main() -> Result<()> {
         cleanup.process(&upsampled, &mut cleaned)?;
         out = cleaned;
         println!("full_chain=on output_rate=48000");
+    }
+    if gate_enabled && !gate_ratios.is_empty() {
+        let mut sorted = gate_ratios.clone();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let pct = |p: usize| sorted[(sorted.len() * p / 100).min(sorted.len() - 1)];
+        println!(
+            "gate_ratios_db p10={:.1} p50={:.1} p90={:.1} open_frac={:.2}",
+            pct(10),
+            pct(50),
+            pct(90),
+            gate_gain_env.iter().sum::<f32>() / gate_gain_env.len() as f32
+        );
     }
     let elapsed = started.elapsed().as_secs_f32();
     let write_rate = if std::env::var("SUBMARINE_FULL_CHAIN")

@@ -473,11 +473,11 @@ pub(crate) fn model_files_missing() -> bool {
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
-        && dir.join("models/x7-longcall/enroll_fp16.onnx").exists()
+        && dir.join("models/svd-7.49m/enroll.onnx").exists()
     {
         return false;
     }
-    !PathBuf::from("models/x7-longcall/enroll_fp16.onnx").exists()
+    !PathBuf::from("models/svd-7.49m/enroll.onnx").exists()
 }
 
 // ---- enrollment recording ----

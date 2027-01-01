@@ -26,13 +26,13 @@ jobs:
       - name: Cache x7 model files
         uses: actions/cache@v4
         with:
-          path: models/x7-longcall
-          key: x7-longcall-v1
+          path: models/svd-7.49m
+          key: svd-7.49m-v1
 
       - name: Download x7 model files
         run: |
-          if [[ ! -f models/x7-longcall/chunk_int8.ort ]]; then
-            ./scripts/download-models.sh models/x7-longcall
+          if [[ ! -f models/svd-7.49m/chunk_int8.onnx ]]; then
+            ./scripts/download-models.sh models/svd-7.49m
           fi
 
       - name: Download ONNX Runtime runtime library

@@ -4,7 +4,7 @@ use std::time::Instant;
 use submarine_core::{
     IsolationStream, OutputGain, PerformanceProfile, SAMPLE_RATE, VoxLock, detect_hardware,
     fit_enrollment_phrases, read_wav, resolve_available_chunk_file, resolve_profile_plan,
-    write_wav, write_wav_rate,
+    write_wav_rate,
 };
 
 fn normalized_path(path: &Path) -> PathBuf {
@@ -124,7 +124,7 @@ fn main() -> Result<()> {
     }
 
     let dylib = submarine_core::runtime::resolve_ort_dylib();
-    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/x7-longcall".to_string());
+    let model_dir = std::env::var("MODEL_DIR").unwrap_or_else(|_| "models/svd-7.49m".to_string());
     let chunk_file = std::env::var("CHUNK_FILE")
         .unwrap_or_else(|_| resolve_available_chunk_file(Path::new(&model_dir), plan.chunk_file));
     let inference_threads: usize = std::env::var("VOXLOCK_THREADS")
@@ -266,7 +266,11 @@ fn main() -> Result<()> {
         )?;
         let mut upsampled = Vec::new();
         resampler.process(&out, &mut upsampled)?;
-        let mut cleanup = submarine_core::neural_cleanup::NeuralCleanup::new(30.0)?;
+        let atten: f32 = std::env::var("SUBMARINE_CLEANUP_ATTEN")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30.0);
+        let mut cleanup = submarine_core::neural_cleanup::NeuralCleanup::new(atten)?;
         let mut cleaned = Vec::with_capacity(upsampled.len());
         cleanup.process(&upsampled, &mut cleaned)?;
         out = cleaned;

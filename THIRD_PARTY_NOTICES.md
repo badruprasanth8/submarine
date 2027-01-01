@@ -4,7 +4,7 @@ This repository is proposed under Apache-2.0. Third-party components and evaluat
 
 ## VoxLock and distilled variants
 
-Current validation models may be downloaded by `scripts/download-models.sh` from [YamiSukkehirho/voxlock-distill](https://huggingface.co/YamiSukkehirho/voxlock-distill), derived from [arbazsiddiqui/voxlock](https://huggingface.co/arbazsiddiqui/voxlock).
+The voice-extraction model weights are downloaded by `scripts/download-models.sh` from [Hansda/VoxLock-SVD-7.49M](https://huggingface.co/Hansda/VoxLock-SVD-7.49M) (Apache-2.0), a distilled student of [arbazsiddiqui/voxlock](https://huggingface.co/arbazsiddiqui/voxlock). The browser extension separately uses weights from [YamiSukkehirho/voxlock-distill](https://huggingface.co/YamiSukkehirho/voxlock-distill) (Apache-2.0).
 
 Upstream notice:
 

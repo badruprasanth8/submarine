@@ -106,8 +106,12 @@ impl VoxLock {
         enroll_builder =
             ort_error(enroll_builder.with_optimization_level(GraphOptimizationLevel::Level3))?;
         enroll_builder = ort_error(enroll_builder.with_intra_threads(1))?;
-        let enroll =
-            ort_error(enroll_builder.commit_from_file(model_dir.join("enroll_fp16.onnx")))?;
+        let enroll_path = ["enroll.onnx", "enroll_fp16.onnx"]
+            .iter()
+            .map(|name| model_dir.join(name))
+            .find(|path| path.exists())
+            .unwrap_or_else(|| model_dir.join("enroll_fp16.onnx"));
+        let enroll = ort_error(enroll_builder.commit_from_file(enroll_path))?;
 
         let mut chunk_builder = Session::builder(&environment)?;
         chunk_builder =

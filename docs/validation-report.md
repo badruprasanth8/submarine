@@ -13,21 +13,29 @@ same ASR and scoring for every column including Krisp's own processed audio:
 | work — corpus WER | 31.0% | 7.4% | 15.3% |
 | work — leaked words/min | 57.5 | 0.55 | 19.4 |
 | call center — corpus WER | 29.8% | 11.2% | **13.5%** |
-| call center — leaked words/min | 68.7 | 2.95 | 11.9 |
-| phone calls — corpus WER | 12.4% | 9.5% | **9.5% (exact tie)** |
+| call center — leaked words/min | 68.7 | 2.9 | 11.9 |
+| phone calls — corpus WER | 5.8% | 5.5% | 7.4% |
 
 The gap decomposition (the research payload): over half of Submarine's
 work-scenario error is background words inserted while the target speaker
 is silent. Simulating target-presence gating on the real transcripts drops
 WER to **8.1% — statistically matching Krisp's 7.4%**. In the hardest
-scenario (call center) Submarine is within 2.3 points of the paid flagship
+scenario (call center) Submarine is within 2.4 points of the paid flagship
 today. The extraction model is competitive; the measured missing piece is
 target-absent gating, which must key on engine-internal presence signals
 (post-chain gating is impossible — output gain normalization erases the
 level evidence, measured).
 
-Distribution insight: leak is bimodal — 70% of work-scenario recordings
-leak ZERO background words at all. Where the chain locks on, removal is
+The honest cost column: on phone calls — noise but no competing speech —
+Submarine slightly degrades WER (5.8% → 7.4%) where Krisp is neutral
+(5.8% → 5.5%). That is the extraction artifact price on speech that needed
+no isolation, and it is exactly what adaptive transparency (engage
+voiceprint isolation only when competing voices are present) is designed
+to avoid paying. Priority ordering stands: gating first, transparency
+second.
+
+Distribution insight: leak is bimodal — 71% of recordings with a secondary-speaker
+segment leak ZERO background words at all. Where the chain locks on, removal is
 complete.
 
 ## Benchmarks used

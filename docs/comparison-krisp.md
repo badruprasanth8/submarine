@@ -38,11 +38,11 @@ which no denoiser can do — free, open-source, and on-device.
   issue on our side
 - **Their benchmark says their WER improvement is real** — we reproduce it:
   their processed audio genuinely crushes leak (0.55 words/min vs 57 raw).
-  So does ours: [BENCH numbers]
+  So does ours: call-center within 2.4 WER points of their flagship, 71% of recordings with zero background words leaked — validation-report.md
 
 ## Measured head-to-head on their own benchmark
 
-[BENCH TABLE — fills from validation report]
+See docs/validation-report.md — same recordings, same ASR, same scoring for both products.
 
 ## The structural difference
 

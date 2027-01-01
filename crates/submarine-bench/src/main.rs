@@ -291,8 +291,8 @@ fn main() -> Result<()> {
                 let reference = verifier.embedding(&mix[..take.min(mix.len())]);
                 match reference {
                     Ok(reference) => {
-                        let win = 2 * SAMPLE_RATE;
-                        let hop = SAMPLE_RATE / 2;
+                        let win = 3 * SAMPLE_RATE;
+                        let hop = SAMPLE_RATE;
                         let mut gate = PresenceGate::new();
                         // scores stamped at window-start sample index
                         let mut stamps: Vec<(usize, bool)> = Vec::new();
@@ -300,7 +300,7 @@ fn main() -> Result<()> {
                         while st + win <= out.len() {
                             if let Ok(e) = verifier.embedding(&out[st..st + win]) {
                                 let c = cosine(&e, &reference);
-                                let open = gate.update(c, 500);
+                                let open = gate.update(c, 1000);
                                 if std::env::var("SUBMARINE_VERIFY_DEBUG").is_ok() {
                                     eprintln!(
                                         "verifycos t={:.1} c={c:.3} open={open}",

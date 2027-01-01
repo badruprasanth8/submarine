@@ -46,4 +46,5 @@ pub use resample::{FixedInputSincResampler, FixedOutputSincResampler, StreamingL
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};
 pub use wav::{
     ENROLLMENT_SAMPLES, fit_enrollment_phrases, fit_enrollment_sample, read_wav, write_wav,
+    write_wav_rate,
 };

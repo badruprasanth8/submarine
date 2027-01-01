@@ -18,6 +18,7 @@ mod autostart;
 mod capture;
 mod devices_ui;
 mod diagnostics;
+mod device_setup;
 mod driver_install;
 mod engine;
 mod engine_control;

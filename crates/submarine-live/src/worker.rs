@@ -122,18 +122,19 @@ pub(crate) type WorkerOutput = (
 /// similarity, and silences output while the target is absent. Runs on the
 /// worker thread OUTSIDE any audio callback; cadence is one inference per
 /// hop of accumulated output (~80 ms per 2 s window on a modern core).
-pub(crate) struct VerifyState {
-    verifier: submarine_core::speaker_verify::SpeakerVerifier,
-    reference: Vec<f32>,
+/// Worker-side handle to the verification thread. The CAM++ embedding
+/// inference (~120ms per 3s window) runs OFF the audio worker thread — the
+/// burst would otherwise block packet processing for several packet cadences
+/// once a second and starve the bounded queues on weak hardware (issue #224,
+/// AGENTS.md real-time rules). Windows go in through a bounded channel
+/// (drop-when-full: a skipped hop is harmless at 1s cadence), gate decisions
+/// come back through another; the worker applies only the latest level.
+pub(crate) struct VerifyHandle {
+    tx: std::sync::mpsc::SyncSender<Vec<f32>>,
+    rx: std::sync::mpsc::Receiver<bool>,
     ring: std::collections::VecDeque<f32>,
     since_score: usize,
-    gate: submarine_core::speaker_verify::PresenceGate,
     level: f32,
-    /// Cosines collected in the seconds right after arming, while the target
-    /// is certainly still speaking — the enrollment-time calibration material
-    /// for the gate thresholds (issue #223).
-    cal_samples: Vec<f32>,
-    cal_until: Option<std::time::Instant>,
 }
 
 // 3s windows: measured sharper target/interferer cosine separation than 2s
@@ -144,42 +145,73 @@ pub(crate) struct VerifyState {
 const VERIFY_WIN: usize = 3 * SAMPLE_RATE;
 const VERIFY_HOP: usize = SAMPLE_RATE;
 
-pub(crate) fn build_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyState> {
+pub(crate) fn spawn_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyHandle> {
     let model_path = std::env::var("SUBMARINE_SV_MODEL")
         .unwrap_or_else(|_| "models/speaker-verification/campplus.onnx".to_string());
     if !std::path::Path::new(&model_path).exists() {
         eprintln!("verify_gate=off reason=model-missing path={model_path}");
         return None;
     }
-    let verifier = submarine_core::speaker_verify::SpeakerVerifier::load(
-        model.environment(),
-        std::path::Path::new(&model_path),
-    );
-    match verifier {
-        Ok(mut verifier) => match verifier.embedding(sample) {
-            Ok(reference) => {
-                println!("verify_gate=armed");
-                Some(VerifyState {
-                    verifier,
-                    reference,
-                    ring: std::collections::VecDeque::with_capacity(VERIFY_WIN + VERIFY_HOP),
-                    since_score: 0,
-                    gate: submarine_core::speaker_verify::PresenceGate::new(),
-                    cal_samples: Vec::new(),
-                    cal_until: Some(std::time::Instant::now() + std::time::Duration::from_secs(10)),
-                    level: 1.0,
-                })
-            }
+    let environment = model.environment().clone();
+    let sample = sample.to_vec();
+    let (tx, rx_win) = std::sync::mpsc::sync_channel::<Vec<f32>>(2);
+    let (tx_gate, rx) = std::sync::mpsc::sync_channel::<bool>(4);
+    std::thread::spawn(move || {
+        let verifier = submarine_core::speaker_verify::SpeakerVerifier::load(
+            &environment,
+            std::path::Path::new(&model_path),
+        );
+        let mut verifier = match verifier {
+            Ok(v) => v,
             Err(err) => {
-                eprintln!("verify_gate=off reason=reference-embedding-failed {err}");
-                None
+                eprintln!("verify_gate=off reason=load-failed {err}");
+                return;
             }
-        },
-        Err(err) => {
-            eprintln!("verify_gate=off reason=load-failed {err}");
-            None
+        };
+        let reference = match verifier.embedding(&sample) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("verify_gate=off reason=reference-failed {err}");
+                return;
+            }
+        };
+        println!("verify_gate=armed");
+        let mut gate = submarine_core::speaker_verify::PresenceGate::new();
+        let mut cal_samples: Vec<f32> = Vec::new();
+        let mut cal_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
+        while let Ok(window) = rx_win.recv() {
+            let emb = match verifier.embedding(&window) {
+                Ok(e) => e,
+                Err(_) => continue,
+            };
+            let c = submarine_core::speaker_verify::cosine(&emb, &reference);
+            let open = gate.update(c, 1000);
+            if let Some(deadline) = cal_until {
+                if std::time::Instant::now() < deadline {
+                    // Only open-gate samples reflect real target speech; a
+                    // closed gate means silence or interferer, neither of
+                    // which calibrates.
+                    if open {
+                        cal_samples.push(c);
+                    }
+                } else {
+                    gate.calibrate(&cal_samples);
+                    println!("verify_calibrated samples={}", cal_samples.len());
+                    cal_until = None;
+                }
+            }
+            // Full channel means the worker is somehow ahead — the newest
+            // decision is the only one that matters, never block on it.
+            let _ = tx_gate.try_send(open);
         }
-    }
+    });
+    Some(VerifyHandle {
+        tx,
+        rx,
+        ring: std::collections::VecDeque::with_capacity(VERIFY_WIN + VERIFY_HOP),
+        since_score: 0,
+        level: 1.0,
+    })
 }
 
 pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
@@ -217,7 +249,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
         std::env::var("SUBMARINE_VERIFY_GATE").ok().as_deref(),
         Some("0") | Some("off")
     );
-    let mut verify: Option<VerifyState> = None;
+    let mut verify: Option<VerifyHandle> = None;
     let mut verify_smoothed: f32 = 1.0;
     // Passthrough keeps the microphone's native rate end to end so the
     // no-filter mode does not lose frequencies above 8 kHz. Auto-enroll
@@ -477,7 +509,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                             && let (Some(sample), Some(model_ref)) =
                                 (enrolled_sample.as_ref(), model.as_ref())
                         {
-                            verify = build_verify(model_ref, sample);
+                            verify = spawn_verify(model_ref, sample);
                         }
                         let enrolled = enrolled_sample.and_then(|sample| {
                             let model_ref = model.as_mut()?;
@@ -580,7 +612,7 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                             // The refined voiceprint replaces the reference — a
                             // stale reference would gate the very voice the
                             // refinement learned.
-                            verify = build_verify(m, &sample);
+                            verify = spawn_verify(m, &sample);
                         }
                         last_refine = Instant::now();
                         if !auto_persist_path.is_empty() {
@@ -656,31 +688,13 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                 if state.since_score >= VERIFY_HOP && state.ring.len() >= VERIFY_WIN {
                     state.since_score = 0;
                     let window: Vec<f32> = state.ring.iter().copied().collect();
-                    match state.verifier.embedding(&window) {
-                        Ok(emb) => {
-                            let c = submarine_core::speaker_verify::cosine(&emb, &state.reference);
-                            let open = state.gate.update(c, 1000);
-                            if let Some(deadline) = state.cal_until {
-                                if std::time::Instant::now() < deadline {
-                                    // Only open-gate samples reflect real target
-                                    // speech; a closed gate means silence or
-                                    // interferer, neither of which calibrates.
-                                    if open {
-                                        state.cal_samples.push(c);
-                                    }
-                                } else {
-                                    state.gate.calibrate(&state.cal_samples);
-                                    println!(
-                                        "verify_calibrated samples={} ",
-                                        state.cal_samples.len()
-                                    );
-                                    state.cal_until = None;
-                                }
-                            }
-                            state.level = if open { 1.0 } else { 0.0 };
-                        }
-                        Err(_) => {}
-                    }
+                    // Drop-when-full: a skipped scoring hop is harmless at 1s
+                    // cadence; blocking the packet loop is not.
+                    let _ = state.tx.try_send(window);
+                }
+                // Apply only the newest gate decision.
+                while let Ok(open) = state.rx.try_recv() {
+                    state.level = if open { 1.0 } else { 0.0 };
                 }
                 // Smooth 10ms per-sample ramp toward the gate level — hard
                 // discontinuities click audibly.

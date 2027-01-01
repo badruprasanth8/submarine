@@ -70,6 +70,29 @@ locks on, removal is complete; the gap to 86% is again target-absent gating.
   DeepFilterNet-3 (the technologies Discord/NVIDIA-class/ASUS-class products
   are built on)
 
+## Results — DNSMOS P.835 on the benchmark (perceptual, primary-speech segments)
+
+Objective perceptual scoring (Microsoft DNSMOS) on labeled primary-speech
+segments — work n=282, call-center n=250, phone n=69 segments per condition:
+
+| scenario | metric | raw | Krisp VI 2.5 | Submarine |
+|---|---|---|---|---|
+| work | SIG (your voice) | 3.33 | 3.33 | **3.30** |
+| work | BAK (background) | 3.24 | 4.03 | 3.52 |
+| work | OVRL | 2.68 | 3.05 | 2.81 |
+| call center | SIG | 3.44 | 3.46 | **3.44** |
+| call center | BAK | 3.68 | 4.12 | 3.85 |
+| call center | OVRL | 2.96 | 3.21 | 3.08 |
+| phone calls | SIG | 3.09 | 2.97 | 2.94 |
+| phone calls | BAK | 3.72 | 4.03 | 3.83 |
+| phone calls | OVRL | 2.72 | 2.74 | 2.65 |
+
+Reading: **SIG — the do-no-harm metric on your own voice — is statistically
+identical between Submarine and Krisp's flagship** in both competing-speech
+scenarios (0.2 is the perceptibility threshold; gaps here are 0.00-0.03).
+The competitive gap lives entirely in BAK — background suppression depth —
+the target-absence story again.
+
 ## Results — DNSMOS fixture matrix (complete)
 
 Realistic loud-office mixture (your voice + loud colleagues + office noise):
@@ -175,16 +198,33 @@ and ASR transcribes it. Krisp VI gates target-absent regions to full silence
    voiceprint-presence confidence collapses. Attacks the exact failure
    mode; cheap; the naturalness cost is measurable and tunable.
    This is what closes the leak gap with Krisp's flagship.
-   Implementation evidence gathered this loop: (a) simulating a perfect
-   gate on real transcripts drops work-scenario WER 15.7% → 8.1% —
-   statistically matching Krisp VI 2.5 Default (7.39%) on identical
-   scoring; more than half the current error is background-word insertions
-   (8.7% of 15.7%), with deletions near zero. (b) the gate CANNOT key on
-   post-chain output energy — the output-gain makeup normalization erases
-   the level separation (measured: leak residue sits at -23dB, above any
-   usable threshold). It must key on pre-gain extraction energy or
-   model-internal presence confidence inside the engine — a bench-engine
-   change, not post-processing.
+   Implementation evidence gathered this loop — updated by a measured
+   experiment (energy-ratio gate implemented in the bench, per-frame ratios
+   correlated with segment labels):
+
+   (a) The perfect-gate simulation sets the demand ceiling: work-scenario
+   WER 15.7% → 8.1%, statistically matching Krisp VI 2.5 Default (7.39%);
+   over half the current error is background-word insertions (8.7% of
+   15.7%), deletions near zero.
+
+   (b) Energy gating CANNOT work — proven on both sides of the distribution.
+   Post-chain, output-gain normalization erases level separation. Pre-gain,
+   on the worst-leak file (work/235, 147 leaked words/min) the
+   extraction-output/input ratio during secondary-only speech is
+   p50=0.0dB — identical to primary speech — because the extraction model
+   passes the interferer at full volume when the target is absent (only 5%
+   of secondary frames fall below the primary p10; nothing to separate).
+   On success files (work/170) separation is massive (secondary p50
+   -24.5dB) — but those already leak nothing. Energy gating fixes exactly
+   the files that need no fixing.
+
+   (c) Target absence is therefore a speaker-VERIFICATION problem, not an
+   energy problem. The evidence-backed architecture: a small speaker-
+   embedding model scoring output audio against the enrolled voiceprint,
+   gating on cosine similarity — the verification-aware extraction approach
+   from the literature. This survives full-volume interferer pass-through
+   because the content is the wrong voice. Concrete design for the
+   top-priority feature, tracked in #211.
 2. **Continual refinement in the bench** — production refines the voiceprint
    every 90s; the bench is single-pass, so shipped-product results in long
    calls are better than these numbers. Measuring the refined path requires
@@ -195,6 +235,6 @@ and ASR transcribes it. Krisp VI gates target-absent regions to full silence
 4. Artifact-level naturalness is *not* the bottleneck for this metric —
    it matters for listener experience, not for WER.
 
-**Marketing-honest framing this enables**: "in 70% of real recordings, zero
+**Marketing-honest framing this enables**: "in 71% of real recordings, zero
 background words leak at all" is a true, checkable, meaningful claim — and
 the failure mode is named, measured, and attacked in the open.

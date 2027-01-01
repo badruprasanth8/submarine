@@ -180,19 +180,17 @@ pub(crate) fn build_monitor(
     // sink just for the monitor's construction. cpal opens no other streams
     // concurrently here, and the mutation is restored immediately after.
     let mut restore_sink: Option<String> = None;
-    if cfg!(target_os = "linux") {
-        if let Ok(output) = std::process::Command::new("pactl")
+    if cfg!(target_os = "linux")
+        && let Ok(output) = std::process::Command::new("pactl")
             .arg("get-default-sink")
             .output()
-        {
-            if output.status.success() {
-                let sink = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !sink.is_empty() {
-                    unsafe {
-                        restore_sink = std::env::var("PULSE_SINK").ok();
-                        std::env::set_var("PULSE_SINK", &sink);
-                    }
-                }
+        && output.status.success()
+    {
+        let sink = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !sink.is_empty() {
+            unsafe {
+                restore_sink = std::env::var("PULSE_SINK").ok();
+                std::env::set_var("PULSE_SINK", &sink);
             }
         }
     }

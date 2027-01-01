@@ -76,15 +76,15 @@ pub struct VoxLock {
 /// shape only when the metadata is dynamic.
 fn read_state_shape(session: &Session, tensor_name: &str) -> Vec<usize> {
     for input in session.inputs() {
-        if input.name() == tensor_name {
-            if let ort::value::ValueType::Tensor { shape, .. } = input.dtype() {
-                let dims: Vec<usize> = shape
-                    .iter()
-                    .map(|dim| if *dim > 0 { *dim as usize } else { 0 })
-                    .collect();
-                if !dims.is_empty() && dims.iter().all(|dim| *dim > 0) {
-                    return dims;
-                }
+        if input.name() == tensor_name
+            && let ort::value::ValueType::Tensor { shape, .. } = input.dtype()
+        {
+            let dims: Vec<usize> = shape
+                .iter()
+                .map(|dim| if *dim > 0 { *dim as usize } else { 0 })
+                .collect();
+            if !dims.is_empty() && dims.iter().all(|dim| *dim > 0) {
+                return dims;
             }
         }
     }
@@ -151,12 +151,11 @@ impl VoxLock {
     /// binary works with both.
     pub fn supports_multiphrase(&self) -> bool {
         for input in self.chunk.inputs() {
-            if input.name() == "enroll_n" {
-                if let ort::value::ValueType::Tensor { shape, .. } = input.dtype() {
-                    if let Some(dim) = shape.get(1) {
-                        return *dim <= 0;
-                    }
-                }
+            if input.name() == "enroll_n"
+                && let ort::value::ValueType::Tensor { shape, .. } = input.dtype()
+                && let Some(dim) = shape.get(1)
+            {
+                return *dim <= 0;
             }
         }
         false
@@ -222,7 +221,7 @@ pub struct IsolationStream {
 
 impl IsolationStream {
     pub fn new(model: &mut VoxLock, enrollment: &[f32]) -> Result<Self> {
-        if enrollment.len() % ENROLLMENT_SAMPLES != 0 {
+        if !enrollment.len().is_multiple_of(ENROLLMENT_SAMPLES) {
             return Err(anyhow!(
                 "enrollment must be a whole number of {}-sample phrases after preparation",
                 ENROLLMENT_SAMPLES
@@ -236,11 +235,7 @@ impl IsolationStream {
         // single-phrase behavior exactly as before.
         let available = enrollment.len() / ENROLLMENT_SAMPLES;
         let multiphase = model.supports_multiphrase();
-        let phrase_count = if multiphase {
-            available.min(5).max(1)
-        } else {
-            1
-        };
+        let phrase_count = if multiphase { available.clamp(1, 5) } else { 1 };
         // Single-phrase graphs must condition on the loudest phrase, not the
         // chronologically first: fit_enrollment_phrases returns its picks in
         // recording order, and enrolling on a quiet or noisy first window
@@ -337,11 +332,8 @@ impl IsolationStream {
     fn run_frames(&mut self, model: &mut VoxLock, frames_per_run: usize) -> Result<Vec<f32>> {
         let hop = model.hop;
         let mut out = Vec::new();
-        loop {
-            let buf_len = match &self.buf {
-                Some(buffer) => buffer.len(),
-                None => break,
-            };
+        while let Some(buffer) = &self.buf {
+            let buf_len = buffer.len();
             if buf_len < FFT_SIZE {
                 break;
             }
@@ -416,7 +408,9 @@ impl IsolationStream {
         frames_per_run: usize,
     ) -> Result<Vec<f32>> {
         self.n_in += chunk.len();
-        if self.buf.is_none() {
+        if let Some(buf) = self.buf.as_mut() {
+            buf.extend_from_slice(chunk);
+        } else {
             self.head.extend_from_slice(chunk);
             if self.head.len() <= STARTUP_PADDING {
                 return Ok(Vec::new());
@@ -428,8 +422,6 @@ impl IsolationStream {
             padded.extend_from_slice(&self.head);
             self.buf = Some(padded);
             self.dropped = STARTUP_PADDING;
-        } else {
-            self.buf.as_mut().unwrap().extend_from_slice(chunk);
         }
         let rendered = self.run_frames(model, frames_per_run)?;
         self.n_out += rendered.len();

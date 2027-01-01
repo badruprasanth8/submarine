@@ -21,14 +21,9 @@ pub(crate) fn spin(now: Instant, epoch: Instant, period_secs: f32) -> f32 {
     (now.duration_since(epoch).as_secs_f32() / period_secs).fract()
 }
 
-/// Exponential approach toward a target with separate attack/release
-/// rates — the meter ballistics that make audio meters feel physical
-/// instead of digital: fast up, slow down. `dt` in seconds.
-pub(crate) fn approach(current: f32, target: f32, dt: f32, attack: f32, release: f32) -> f32 {
-    let rate = if target > current { attack } else { release };
-    let k = 1.0 - (-dt * rate).exp();
-    current + (target - current) * k
-}
+// Exponential approach toward a target with separate attack/release
+// rates — the meter ballistics that make audio meters feel physical
+// instead of digital: fast up, slow down. `dt` in seconds.
 
 /// Ease-out cubic 0..1 — entrances settle fast then glide.
 pub(crate) fn ease_out_cubic(t: f32) -> f32 {

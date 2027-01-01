@@ -59,7 +59,7 @@ impl ksni::Tray for SubmarineTray {
             let raw = rgba.into_raw();
             // ksni expects network-byte-order ARGB per pixel.
             let mut argb = Vec::with_capacity((width * height) as usize * 4);
-            for px in raw.chunks_exact(4) {
+            for px in raw.as_chunks::<4>().0 {
                 argb.push(px[3]);
                 argb.push(px[0]);
                 argb.push(px[1]);
@@ -103,8 +103,7 @@ impl ksni::Tray for SubmarineTray {
                 "Engine running".to_string()
             } else {
                 "Engine stopped".to_string()
-            }
-            .into(),
+            },
             ..Default::default()
         }
     }

@@ -161,11 +161,11 @@ impl crate::SubmarineApp {
             return;
         }
         self.tray_synced = (running, visible);
-        if let Some(state) = &self.tray_state {
-            if let Ok(mut guard) = state.lock() {
-                guard.engine_running = running;
-                guard.window_visible = visible;
-            }
+        if let Some(state) = &self.tray_state
+            && let Ok(mut guard) = state.lock()
+        {
+            guard.engine_running = running;
+            guard.window_visible = visible;
         }
         if let Some(handle) = &self.tray_handle {
             handle.update(|_| {});

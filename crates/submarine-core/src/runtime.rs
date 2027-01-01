@@ -28,10 +28,10 @@ fn library_names() -> &'static [&'static str] {
 /// release archive ships — falling back to the bare library name so the OS
 /// loader search path (system packages, LD_LIBRARY_PATH) still works.
 pub fn resolve_ort_dylib() -> String {
-    if let Ok(explicit) = std::env::var("ORT_DYLIB_PATH") {
-        if !explicit.is_empty() {
-            return explicit;
-        }
+    if let Ok(explicit) = std::env::var("ORT_DYLIB_PATH")
+        && !explicit.is_empty()
+    {
+        return explicit;
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -52,10 +52,10 @@ pub fn resolve_ort_dylib() -> String {
 /// (the release-archive layout) is preferred over the relative default so
 /// packaged installs work from any working directory.
 pub fn resolve_model_dir() -> String {
-    if let Ok(explicit) = std::env::var("MODEL_DIR") {
-        if !explicit.is_empty() {
-            return explicit;
-        }
+    if let Ok(explicit) = std::env::var("MODEL_DIR")
+        && !explicit.is_empty()
+    {
+        return explicit;
     }
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()

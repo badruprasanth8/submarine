@@ -329,10 +329,7 @@ fn main() -> Result<()> {
     if auto_enroll && !auto_persist_path.is_empty() {
         let persisted = Path::new(&auto_persist_path);
         if persisted.exists() {
-            match read_wav(persisted)
-                .map_err(anyhow::Error::from)
-                .and_then(|audio| fit_enrollment_phrases(&audio).map_err(anyhow::Error::from))
-            {
+            match read_wav(persisted).and_then(|audio| fit_enrollment_phrases(&audio)) {
                 Ok(sample) => {
                     if let Some(model_ref) = model.as_mut() {
                         match IsolationStream::new(model_ref, &sample) {

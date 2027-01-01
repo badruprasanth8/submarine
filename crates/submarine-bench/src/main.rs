@@ -11,10 +11,10 @@ fn normalized_path(path: &Path) -> PathBuf {
     if let Ok(canonical) = path.canonicalize() {
         return canonical;
     }
-    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) {
-        if let Ok(canonical_parent) = parent.canonicalize() {
-            return canonical_parent.join(file_name);
-        }
+    if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
+        && let Ok(canonical_parent) = parent.canonicalize()
+    {
+        return canonical_parent.join(file_name);
     }
     if path.is_absolute() {
         path.to_path_buf()
@@ -231,8 +231,11 @@ fn main() -> Result<()> {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(0.1);
-        let mut suppressor =
-            submarine_core::denoise::SpectralNoiseSuppressor::tuned(SAMPLE_RATE as u32, alpha, floor);
+        let mut suppressor = submarine_core::denoise::SpectralNoiseSuppressor::tuned(
+            SAMPLE_RATE as u32,
+            alpha,
+            floor,
+        );
         let mut denoised = Vec::with_capacity(out.len());
         suppressor.process(&out, &mut denoised);
         // Streaming latency means the tail is still inside the suppressor;

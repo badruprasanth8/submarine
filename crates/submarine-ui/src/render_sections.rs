@@ -63,16 +63,16 @@ impl crate::SubmarineApp {
             // engine start routes isolated audio into the cable without them
             // understanding what a playback endpoint is. An explicit later
             // choice is never overridden (this only fires when unset).
-            if cfg!(target_os = "windows") && self.settings.output_device.is_none() {
-                if let Some(cable) = self
+            if cfg!(target_os = "windows")
+                && self.settings.output_device.is_none()
+                && let Some(cable) = self
                     .output_devices
                     .iter()
                     .find(|name| name.contains(crate::driver_install::CABLE_NAME_FRAGMENT))
                     .cloned()
-                {
-                    self.settings.output_device = Some(cable);
-                    self.engine_setting_changed();
-                }
+            {
+                self.settings.output_device = Some(cable);
+                self.engine_setting_changed();
             }
             if cfg!(target_os = "windows")
                 && !crate::driver_install::cable_present(&self.output_devices)

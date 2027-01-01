@@ -8,23 +8,23 @@ impl crate::SubmarineApp {
     pub(crate) fn render_studio(&mut self, ui: &mut egui::Ui) {
         // Poll the worker first so a finished job updates in this frame.
         let mut finished = false;
-        if let Some(job) = &self.studio_job {
-            if let Ok(result) = job.result_rx.try_recv() {
-                match result {
-                    Ok((input, output)) => {
-                        self.studio_status = format!("saved {}", output.display());
-                        self.studio_input = Some(input);
-                        self.studio_output = Some(output);
-                        self.studio_finished_at = Some(std::time::Instant::now());
-                    }
-                    Err(reason) => {
-                        self.studio_status = reason;
-                        self.studio_input = None;
-                        self.studio_output = None;
-                    }
+        if let Some(job) = &self.studio_job
+            && let Ok(result) = job.result_rx.try_recv()
+        {
+            match result {
+                Ok((input, output)) => {
+                    self.studio_status = format!("saved {}", output.display());
+                    self.studio_input = Some(input);
+                    self.studio_output = Some(output);
+                    self.studio_finished_at = Some(std::time::Instant::now());
                 }
-                finished = true;
+                Err(reason) => {
+                    self.studio_status = reason;
+                    self.studio_input = None;
+                    self.studio_output = None;
+                }
             }
+            finished = true;
         }
         if finished {
             self.studio_job = None;
@@ -135,21 +135,21 @@ impl crate::SubmarineApp {
                 .interact(egui::Sense::click());
             let zone_clicked = enrolled && _zone.clicked();
             let dropped_files = ui.ctx().input(|i| i.raw.dropped_files.clone());
-            if let Some(file) = dropped_files.into_iter().next() {
-                if let Some(path) = file.path {
-                    if enrolled {
-                        self.studio_status.clear();
-                        let paths = enrollment_members()
-                            .into_iter()
-                            .map(|(_, path)| path)
-                            .collect();
-                        self.studio_job = Some(crate::studio::start_studio_job_for(path, paths));
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_millis(200));
-                    } else {
-                        self.studio_status =
-                            "enroll your voice first — studio uses your voiceprint".to_string();
-                    }
+            if let Some(file) = dropped_files.into_iter().next()
+                && let Some(path) = file.path
+            {
+                if enrolled {
+                    self.studio_status.clear();
+                    let paths = enrollment_members()
+                        .into_iter()
+                        .map(|(_, path)| path)
+                        .collect();
+                    self.studio_job = Some(crate::studio::start_studio_job_for(path, paths));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                } else {
+                    self.studio_status =
+                        "enroll your voice first — studio uses your voiceprint".to_string();
                 }
             }
             ui.add_space(4.0);
@@ -200,64 +200,60 @@ impl crate::SubmarineApp {
         // After a successful clean, offer instant playback — hearing the
         // result inside the app is the difference between trusting the
         // feature and hunting for the file in a media player.
-        if let Some(path) = self.studio_output.clone() {
-            if self.studio_job.is_none() {
-                // Before/after in one click each — hearing the noise die
-                // next to the original is the proof-of-value moment the
-                // competitors build their onboarding around.
-                let original_path = self.studio_input.clone();
-                ui.horizontal(|ui| {
-                    for (label_idle, source_original, source_path) in [
-                        ("play original", true, original_path.clone()),
-                        ("play cleaned recording", false, Some(path.clone())),
-                    ] {
-                        let active =
-                            self.studio_playing && self.studio_playing_original == source_original;
-                        let label = if active { "stop playback" } else { label_idle };
-                        // The cleaned playback is the payoff — the proof-of-
-                        // value click — so it carries the primary fill while
-                        // the original stays secondary chrome.
-                        let button = if source_original {
-                            egui::Button::new(label)
-                        } else {
-                            egui::Button::new(
-                                egui::RichText::new(label).color(egui::Color32::WHITE),
-                            )
+        if let Some(path) = self.studio_output.clone()
+            && self.studio_job.is_none()
+        {
+            // Before/after in one click each — hearing the noise die
+            // next to the original is the proof-of-value moment the
+            // competitors build their onboarding around.
+            let original_path = self.studio_input.clone();
+            ui.horizontal(|ui| {
+                for (label_idle, source_original, source_path) in [
+                    ("play original", true, original_path.clone()),
+                    ("play cleaned recording", false, Some(path.clone())),
+                ] {
+                    let active =
+                        self.studio_playing && self.studio_playing_original == source_original;
+                    let label = if active { "stop playback" } else { label_idle };
+                    // The cleaned playback is the payoff — the proof-of-
+                    // value click — so it carries the primary fill while
+                    // the original stays secondary chrome.
+                    let button = if source_original {
+                        egui::Button::new(label)
+                    } else {
+                        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
                             .fill(crate::theme::blue())
-                        };
-                        if ui.add(button).clicked() {
-                            if self.studio_playing {
-                                self.playback = None;
-                                self.studio_playing = false;
-                                if active {
-                                    continue;
-                                }
+                    };
+                    if ui.add(button).clicked() {
+                        if self.studio_playing {
+                            self.playback = None;
+                            self.studio_playing = false;
+                            if active {
+                                continue;
                             }
-                            let loaded =
-                                source_path.and_then(|p| crate::studio::read_any_audio(&p).ok());
-                            match loaded {
-                                Some((samples, rate)) => {
-                                    match crate::testpanel::start_playback(&samples, rate) {
-                                        Ok(playback) => {
-                                            self.playback = Some(playback);
-                                            self.studio_playing = true;
-                                            self.studio_playing_original = source_original;
-                                        }
-                                        Err(error) => {
-                                            self.studio_status =
-                                                format!("playback failed: {error}");
-                                        }
+                        }
+                        let loaded =
+                            source_path.and_then(|p| crate::studio::read_any_audio(&p).ok());
+                        match loaded {
+                            Some((samples, rate)) => {
+                                match crate::testpanel::start_playback(&samples, rate) {
+                                    Ok(playback) => {
+                                        self.playback = Some(playback);
+                                        self.studio_playing = true;
+                                        self.studio_playing_original = source_original;
+                                    }
+                                    Err(error) => {
+                                        self.studio_status = format!("playback failed: {error}");
                                     }
                                 }
-                                None => {
-                                    self.studio_status =
-                                        "could not decode for playback".to_string();
-                                }
+                            }
+                            None => {
+                                self.studio_status = "could not decode for playback".to_string();
                             }
                         }
                     }
-                });
-            }
+                }
+            });
         }
     }
 }

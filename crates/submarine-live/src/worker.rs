@@ -473,32 +473,28 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                 if due_bootstrap || due_refine {
                     let input_snap = boot_input.clone();
                     let out_snap = boot_buf.clone();
-                    if let Some(model_ref) = model.as_mut() {
-                        if let Some((stream, sample)) =
+                    if let Some(model_ref) = model.as_mut()
+                        && let Some((stream, sample)) =
                             confidence_reenroll(model_ref, &input_snap, &out_snap)
-                        {
-                            streams.clear();
-                            streams.push(stream);
-                            if !bootstrapped {
-                                bootstrapped = true;
-                                println!("autoenroll_state=bootstrapped");
-                            } else {
-                                println!("autoenroll_state=refined");
+                    {
+                        streams.clear();
+                        streams.push(stream);
+                        if !bootstrapped {
+                            bootstrapped = true;
+                            println!("autoenroll_state=bootstrapped");
+                        } else {
+                            println!("autoenroll_state=refined");
+                        }
+                        last_refine = Instant::now();
+                        if !auto_persist_path.is_empty() {
+                            let path = std::path::Path::new(&auto_persist_path);
+                            if let Some(parent) = path.parent() {
+                                let _ = std::fs::create_dir_all(parent);
                             }
-                            last_refine = Instant::now();
-                            if !auto_persist_path.is_empty() {
-                                let path = std::path::Path::new(&auto_persist_path);
-                                if let Some(parent) = path.parent() {
-                                    let _ = std::fs::create_dir_all(parent);
-                                }
-                                match submarine_core::write_wav_rate(
-                                    path,
-                                    &sample,
-                                    SAMPLE_RATE as u32,
-                                ) {
-                                    Ok(()) => println!("autoenroll_state=persisted"),
-                                    Err(err) => println!("autoenroll_persist_error={err}"),
-                                }
+                            match submarine_core::write_wav_rate(path, &sample, SAMPLE_RATE as u32)
+                            {
+                                Ok(()) => println!("autoenroll_state=persisted"),
+                                Err(err) => println!("autoenroll_persist_error={err}"),
                             }
                         }
                     }

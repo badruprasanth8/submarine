@@ -29,10 +29,10 @@ impl HardwareInfo {
 #[cfg(target_os = "linux")]
 fn cpu_label_linux(cpuinfo: &str) -> Option<String> {
     for line in cpuinfo.lines() {
-        if let Some((key, value)) = line.split_once(':') {
-            if matches!(key.trim(), "model name" | "Model" | "Processor") {
-                return Some(value.trim().to_string());
-            }
+        if let Some((key, value)) = line.split_once(':')
+            && matches!(key.trim(), "model name" | "Model" | "Processor")
+        {
+            return Some(value.trim().to_string());
         }
     }
     None
@@ -42,11 +42,11 @@ fn cpu_label_linux(cpuinfo: &str) -> Option<String> {
 fn linux_feature_flags(cpuinfo: &str) -> Vec<String> {
     let mut flags = Vec::new();
     for line in cpuinfo.lines() {
-        if let Some((key, value)) = line.split_once(':') {
-            if matches!(key.trim(), "flags" | "Features") {
-                flags.extend(value.split_whitespace().map(str::to_string));
-                break;
-            }
+        if let Some((key, value)) = line.split_once(':')
+            && matches!(key.trim(), "flags" | "Features")
+        {
+            flags.extend(value.split_whitespace().map(str::to_string));
+            break;
         }
     }
     flags

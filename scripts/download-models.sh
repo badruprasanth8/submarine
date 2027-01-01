@@ -25,3 +25,15 @@ for file in LICENSE; do
 done
 
 echo "Downloaded VoxLock-SVD-7.49M model files to $model_dir"
+
+# Speaker-verification model for target-presence gating: 3D-Speaker CAM++
+# (voxceleb, Apache-2.0 via the sherpa-onnx model zoo). Benchmark evidence
+# (docs/validation-report.md): energy gating provably cannot detect target
+# absence because extraction passes interferers at full volume — the gate
+# must compare speaker identity, and this model separates the enrolled
+# voice from interferer pass-through with a wide cosine margin.
+sv_dir="$(dirname "$model_dir")/speaker-verification"
+mkdir -p "$sv_dir"
+sv_base="https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98"
+curl -fL --retry 3 -o "$sv_dir/campplus.onnx" "$sv_base/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
+echo "Downloaded CAM++ speaker-verification model to $sv_dir"

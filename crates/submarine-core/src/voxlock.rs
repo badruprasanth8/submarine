@@ -67,6 +67,7 @@ pub struct VoxLock {
     chunk: Session,
     hop: usize,
     state_shape: Vec<usize>,
+    environment: ort::environment::Environment,
 }
 
 /// LSTM state tensor dimensions vary across the published architectures:
@@ -92,6 +93,13 @@ fn read_state_shape(session: &Session, tensor_name: &str) -> Vec<usize> {
 }
 
 impl VoxLock {
+    /// The shared onnxruntime environment — other model wrappers in the
+    /// process (e.g. speaker verification) must reuse it: onnxruntime
+    /// allows only one environment per process.
+    pub fn environment(&self) -> &ort::environment::Environment {
+        &self.environment
+    }
+
     pub fn load(
         onnx_runtime_library: &Path,
         model_dir: &Path,
@@ -132,6 +140,7 @@ impl VoxLock {
             chunk,
             hop,
             state_shape,
+            environment,
         })
     }
 

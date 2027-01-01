@@ -170,12 +170,28 @@ fn main() -> Result<()> {
     // stream per member and sums outputs. Measured in docs/enrollment-modes.md:
     // averaging enrollment tensors creates a phantom voice, so parallel
     // streams are the correct union semantic — at multiplied CPU cost.
+    // AUTO:<seconds> enrollment: learn the voiceprint from the first
+    // seconds of the input mixture itself — exactly what the product's
+    // zero-setup auto-enrollment does in production. Used by the Krisp
+    // Voice Isolation benchmark harness so results measure the shipped
+    // default experience rather than an idealized explicit enrollment.
+    let auto_seconds: Option<f32> = enroll_path
+        .strip_prefix("AUTO:")
+        .and_then(|v| v.parse().ok());
     let enrollment_paths: Vec<&str> = enroll_path.split(',').collect();
     let mut streams = Vec::new();
-    for path in &enrollment_paths {
-        let audio = read_wav(Path::new(path.trim()))?;
+    if let Some(seconds) = auto_seconds {
+        let take = (seconds * SAMPLE_RATE as f32) as usize;
+        let audio: Vec<f32> = mix.iter().take(take).copied().collect();
         let sample = fit_enrollment_phrases(&audio)?;
         streams.push(IsolationStream::new(&mut model, &sample)?);
+        println!("auto_enrollment seconds={seconds}");
+    } else {
+        for path in &enrollment_paths {
+            let audio = read_wav(Path::new(path.trim()))?;
+            let sample = fit_enrollment_phrases(&audio)?;
+            streams.push(IsolationStream::new(&mut model, &sample)?);
+        }
     }
     if streams.len() > 1 {
         println!("group_enrollment members={}", streams.len());

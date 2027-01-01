@@ -194,7 +194,8 @@ and ASR transcribes it. Krisp VI gates target-absent regions to full silence
 
 **Prioritized improvement hypotheses, in expected-impact order:**
 
-1. **Target-presence gating** — suppress output to silence when the
+1. **Target-presence gating** — IMPLEMENTED AND VALIDATED, see
+   "Verification gate" below — suppress output to silence when the
    voiceprint-presence confidence collapses. Attacks the exact failure
    mode; cheap; the naturalness cost is measurable and tunable.
    This is what closes the leak gap with Krisp's flagship.
@@ -238,3 +239,62 @@ and ASR transcribes it. Krisp VI gates target-absent regions to full silence
 **Marketing-honest framing this enables**: "in 71% of real recordings, zero
 background words leak at all" is a true, checkable, meaningful claim — and
 the failure mode is named, measured, and attacked in the open.
+
+## Verification gate — implemented, calibrated, validated (2026-01-01)
+
+The hypothesis of section 1 is now shipped and measured end-to-end. A CAM++
+speaker-verification model (29.6MB, ~81ms per 2s window on one core) scores
+output audio against the enrolled voiceprint every 500ms; a hysteresis gate
+(300ms open / 500ms close) silences output when the voice is not the target's.
+
+### Mechanism validation — rust engine, worst-leak file (work/235)
+
+- Target speech: cosines 0.70-0.91, gate open throughout, zero false closures
+- Target-absent interferer: cosines collapse to 0.01-0.35, gate closes,
+  output reaches digital silence (-200dB)
+- Target return: gate reopens within the 300ms hysteresis
+- Transitions click-free (max sample delta at reopen 0.51 vs 0.86 natural speech)
+
+### Fixed thresholds fail — the calibration lesson
+
+First full-benchmark scoring (fixed cosine threshold, reference from input
+first-15s) killed leak exactly as designed — call-center leak 11.9→2.6
+words/min, *beating Krisp's 2.9* — but false-closed on acoustics far from the
+calibration point: phone file 139 went 6%→98% WER, fully silenced. A fixed
+threshold cannot know what "target present" looks like on every mic and
+channel. The fix: enrollment-time calibration — the gate collects output
+cosines during the 10s after each enrollment/refinement (known-target speech
+on the user's own device) and sets open=p25-0.15 floored at 0.35,
+close=open-0.1. Shipped in #222; offline sweep across all 265 files showed
+calibrated beats every fixed threshold in every scenario simultaneously.
+
+### Final validated numbers (real ASR on truly-gated audio, all 265 files)
+
+| scenario | raw | Krisp VI 2.5 | sub ungated | **sub gated** |
+|---|---|---|---|---|
+| call_center WER | 29.8% | 11.2% | 13.5% | **11.2% — tie with flagship** |
+| work WER | 31.0% | 7.4% | 15.3% | **11.4%** |
+| phone WER | 5.8% | 5.5% | 7.4% | 8.6% |
+| call_center leak/min | 68.7 | 2.9 | 11.9 | **2.0 — beats flagship** |
+| work leak/min | 57.5 | 0.55 | 19.4 | **3.9** |
+
+### Gate decision quality vs ground truth (calibrated)
+
+| scenario | primary false-closure | secondary leak-open |
+|---|---|---|
+| work | 5.2% of target windows | 15.6% of interferer windows |
+| call_center | 2.3% | 11.9% |
+| phone | 3.1% | 4.6% |
+
+### What remains, in order
+
+1. **Work-scenario residual leak** — the 15.6% leak-open windows are
+   interferer speech whose embeddings score target-like (speaker-pair overlap
+   or mixed speech in one window). A model-quality problem, not calibration.
+2. **Phone cost when nobody competes** — extraction itself distorts when
+   there is nothing to remove (raw 5.8% vs chain 7.4-8.6%). Fix is adaptive
+   bypass (#225), not gating.
+3. **Verify inference threading** — the ~81ms embedding burst runs in the
+   worker packet loop; moving it to its own thread protects weak hardware
+   (#224).
+

@@ -261,6 +261,104 @@ fn main() -> Result<()> {
         out = denoised;
         println!("post_denoise=on");
     }
+    // Speaker-verification presence gate (SUBMARINE_VERIFY_GATE=1): embed
+    // sliding output windows with the CAM++ speaker-verification model and
+    // compare against the enrollment voiceprint by cosine similarity. This
+    // is the mechanism the benchmark decomposition proved necessary: energy
+    // gating cannot detect target absence because extraction passes
+    // interferers at full volume, but the embedded content is the wrong
+    // voice (docs/validation-report.md — primary cosine ~0.8 vs interferer
+    // pass-through ~0.35, clean separation even on catastrophic files).
+    if std::env::var("SUBMARINE_VERIFY_GATE")
+        .map(|v| matches!(v.as_str(), "1" | "on"))
+        .unwrap_or(false)
+    {
+        let model_path = std::env::var("SUBMARINE_SV_MODEL")
+            .unwrap_or_else(|_| "models/speaker-verification/campplus.onnx".to_string());
+        match submarine_core::speaker_verify::SpeakerVerifier::load(
+            model.environment(),
+            std::path::Path::new(&model_path),
+        ) {
+            Ok(mut verifier) => {
+                use submarine_core::speaker_verify::{PresenceGate, cosine};
+                // Reference voiceprint: the enrollment window — for AUTO mode
+                // the first 15s of input is exactly what enrollment consumed.
+                let enroll_secs: f32 = enroll_path
+                    .strip_prefix("AUTO:")
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(15.0);
+                let take = (enroll_secs * SAMPLE_RATE as f32) as usize;
+                let reference = verifier.embedding(&mix[..take.min(mix.len())]);
+                match reference {
+                    Ok(reference) => {
+                        let win = 2 * SAMPLE_RATE;
+                        let hop = SAMPLE_RATE / 2;
+                        let mut gate = PresenceGate::new();
+                        // scores stamped at window-start sample index
+                        let mut stamps: Vec<(usize, bool)> = Vec::new();
+                        let mut st = 0usize;
+                        while st + win <= out.len() {
+                            if let Ok(e) = verifier.embedding(&out[st..st + win]) {
+                                let c = cosine(&e, &reference);
+                                let open = gate.update(c, 500);
+                                if std::env::var("SUBMARINE_VERIFY_DEBUG").is_ok() {
+                                    eprintln!(
+                                        "verifycos t={:.1} c={c:.3} open={open}",
+                                        st as f32 / SAMPLE_RATE as f32
+                                    );
+                                }
+                                stamps.push((st, open));
+                            }
+                            st += hop;
+                        }
+                        // Envelope: gate state at each sample from the latest
+                        // window covering it; 100ms raised-cosine ramps at
+                        // transitions.
+                        let ramp = SAMPLE_RATE / 10;
+                        let mut env = vec![1.0f32; out.len()];
+                        for (i, e) in env.iter_mut().enumerate() {
+                            let mut covered = true;
+                            for &(s0, open) in stamps.iter().rev() {
+                                if s0 <= i {
+                                    covered = open;
+                                    break;
+                                }
+                            }
+                            if i >= win {
+                                *e = if covered { 1.0 } else { 0.0 };
+                            }
+                        }
+                        // Smooth transitions
+                        let mut smoothed = env.clone();
+                        for i in 0..env.len() {
+                            if i == 0 || env[i] == env[i - 1] {
+                                continue;
+                            }
+                            let start = i.saturating_sub(ramp / 2);
+                            let end = (i + ramp / 2).min(env.len());
+                            let target = env[i];
+                            let from = 1.0 - target;
+                            for (k, item) in smoothed.iter_mut().enumerate().take(end).skip(start) {
+                                let frac = (k - start) as f32 / (end - start).max(1) as f32;
+                                *item = from + (target - from) * frac;
+                            }
+                        }
+                        let open_frac = smoothed.iter().filter(|&&x| x > 0.5).count() as f32
+                            / smoothed.len() as f32;
+                        for (x, g) in out.iter_mut().zip(smoothed.iter()) {
+                            *x *= *g;
+                        }
+                        println!(
+                            "verify_gate=on open_frac={open_frac:.2} windows={}",
+                            stamps.len()
+                        );
+                    }
+                    Err(err) => eprintln!("verify gate reference embedding failed: {err}"),
+                }
+            }
+            Err(err) => eprintln!("verify gate model load failed: {err}"),
+        }
+    }
     let mut gain = OutputGain::new();
     for frame in out.chunks_mut(1024) {
         gain.apply(frame);

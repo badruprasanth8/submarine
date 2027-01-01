@@ -18,6 +18,7 @@ pub mod hardware;
 pub mod neural_cleanup;
 pub mod resample;
 pub mod runtime;
+pub mod speaker_verify;
 pub mod voxlock;
 pub mod wav;
 

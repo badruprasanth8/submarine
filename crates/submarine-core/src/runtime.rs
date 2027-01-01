@@ -48,7 +48,7 @@ pub fn resolve_ort_dylib() -> String {
 
 /// Resolve the model directory.
 ///
-/// `MODEL_DIR` wins when set. Otherwise an exe-adjacent `models/x7-longcall`
+/// `MODEL_DIR` wins when set. Otherwise an exe-adjacent `models/svd-7.49m`
 /// (the release-archive layout) is preferred over the relative default so
 /// packaged installs work from any working directory.
 pub fn resolve_model_dir() -> String {
@@ -60,12 +60,12 @@ pub fn resolve_model_dir() -> String {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        let candidate = dir.join("models").join("x7-longcall");
-        if candidate.join("enroll_fp16.onnx").exists() {
+        let candidate = dir.join("models").join("svd-7.49m");
+        if candidate.join("enroll.onnx").exists() || candidate.join("enroll_fp16.onnx").exists() {
             return candidate.to_string_lossy().into_owned();
         }
     }
-    "models/x7-longcall".to_string()
+    "models/svd-7.49m".to_string()
 }
 
 #[cfg(test)]

@@ -414,6 +414,7 @@ impl crate::SubmarineApp {
                 // launch-time list does not know about.
                 self.devices = crate::devices_ui::enumerate_selectable_inputs();
                 self.wizard_entry_device = Some(self.settings.input_device.clone());
+                self.wizard_entry_enrollment_at = Some(self.enrollment_saved_at);
                 self.wizard_step = Some(0);
             }
             if ui

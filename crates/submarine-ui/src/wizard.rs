@@ -405,6 +405,15 @@ impl crate::SubmarineApp {
                     .wizard_entry_device
                     .as_ref()
                     .is_none_or(|entry| entry.as_deref() != self.settings.input_device.as_deref());
+                // Re-enrollment is the other reason to re-enter: a save
+                // during this pass leaves the running engine holding the
+                // old voiceprint, so it must restart even when the
+                // microphone never changed.
+                let enrollment_changed = self
+                    .wizard_entry_enrollment_at
+                    .as_ref()
+                    .is_some_and(|entry| *entry != self.enrollment_saved_at);
+                let restart_needed = device_changed || enrollment_changed;
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;
                     // Re-entry with the engine already running: a bare
@@ -413,7 +422,7 @@ impl crate::SubmarineApp {
                     // first so the fresh start picks up the wizard's
                     // device choice either way — but only when the choice
                     // actually changed.
-                    if self.engine.is_some() && device_changed {
+                    if self.engine.is_some() && restart_needed {
                         // stop_engine clears the engine_enabled intent
                         // that engine_events only re-arms once the
                         // replacement reports active; an exit inside that
@@ -440,7 +449,7 @@ impl crate::SubmarineApp {
                     // the one actually captured. Unchanged means no
                     // restart at all: never interrupt call audio for a
                     // look-but-don't-touch pass.
-                    if device_changed {
+                    if restart_needed {
                         let was_enabled = self.settings.engine_enabled;
                         self.engine_setting_changed();
                         if was_enabled && !self.settings.engine_enabled {

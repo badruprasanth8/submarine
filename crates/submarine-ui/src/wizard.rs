@@ -409,10 +409,18 @@ impl crate::SubmarineApp {
                 // during this pass leaves the running engine holding the
                 // old voiceprint, so it must restart even when the
                 // microphone never changed.
-                let enrollment_changed = self
-                    .wizard_entry_enrollment_at
-                    .as_ref()
-                    .is_some_and(|entry| *entry != self.enrollment_saved_at);
+                // Voiceprint-using modes only: in no-filter mode the engine
+                // never reads an enrollment, so re-enrolling changes nothing
+                // and restarting would interrupt call audio for zero effect.
+                let uses_voiceprint = !matches!(
+                    self.settings.mode,
+                    crate::settings::IsolationMode::GroupNoFilter
+                );
+                let enrollment_changed = uses_voiceprint
+                    && self
+                        .wizard_entry_enrollment_at
+                        .as_ref()
+                        .is_some_and(|entry| *entry != self.enrollment_saved_at);
                 let restart_needed = device_changed || enrollment_changed;
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;

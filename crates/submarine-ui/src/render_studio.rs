@@ -1,7 +1,7 @@
 //! Studio card rendering: pick a recording, clean it on-device, save a WAV.
 
 use crate::enrollment::enrollment_members;
-use crate::studio::start_studio_job;
+use crate::studio::{pick_recording_dialog, start_studio_job_for};
 use eframe::egui;
 
 impl crate::SubmarineApp {
@@ -169,13 +169,28 @@ impl crate::SubmarineApp {
                 .clicked();
             if zone_clicked || button_clicked {
                 self.studio_status.clear();
-                let paths = enrollment_members()
-                    .into_iter()
-                    .map(|(_, path)| path)
-                    .collect();
-                self.studio_job = Some(start_studio_job(paths));
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(200));
+                // The picker runs here on the UI thread — inside the worker
+                // it opened ownerless behind the window on Windows and read
+                // as "upload not possible".
+                match pick_recording_dialog() {
+                    Some(path) => {
+                        let paths = enrollment_members()
+                            .into_iter()
+                            .map(|(_, path)| path)
+                            .collect();
+                        self.studio_job = Some(start_studio_job_for(path, paths));
+                        ui.ctx()
+                            .request_repaint_after(std::time::Duration::from_millis(200));
+                    }
+                    None => {
+                        self.studio_status = if cfg!(target_os = "linux") {
+                            "no file chosen — if no dialog appeared, install xdg-desktop-portal"
+                                .to_string()
+                        } else {
+                            "no file chosen".to_string()
+                        };
+                    }
+                }
             }
         }
         if !self.studio_status.is_empty() {

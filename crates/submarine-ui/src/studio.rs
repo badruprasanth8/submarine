@@ -261,8 +261,17 @@ fn no_file_chosen_message() -> String {
     }
 }
 
-pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
-    start_studio_job_inner(None, enrollment_paths)
+/// The file picker must run on the UI thread: inside the worker the
+/// dialog had no owner window — on Windows it opened behind everything
+/// or not at all, and users reported browse simply doing nothing.
+pub(crate) fn pick_recording_dialog() -> Option<PathBuf> {
+    rfd::FileDialog::new()
+        .add_filter(
+            "audio",
+            &["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus", "mp4"],
+        )
+        .set_title("Choose a recording to clean")
+        .pick_file()
 }
 
 /// Drop-path entry: the file is already chosen, no dialog.

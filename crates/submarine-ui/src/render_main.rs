@@ -413,6 +413,7 @@ impl crate::SubmarineApp {
                 // is a newly plugged microphone, which the cached
                 // launch-time list does not know about.
                 self.devices = crate::devices_ui::enumerate_selectable_inputs();
+                self.wizard_entry_device = Some(self.settings.input_device.clone());
                 self.wizard_step = Some(0);
             }
             if ui

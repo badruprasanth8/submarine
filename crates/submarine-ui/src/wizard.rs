@@ -393,17 +393,43 @@ impl crate::SubmarineApp {
                     }
                 }
                 ui.add_space(16.0);
+                // Re-entry change detection: restarting an engine whose
+                // input route never changed interrupts live call audio
+                // for nothing — the virtual microphone drops for the
+                // restart window. First-run entry never sets the marker,
+                // which correctly reads as "changed".
+                // Read, never take: this render pass runs many times
+                // before the click, and consuming the marker on the first
+                // frame would make every finish look like a change.
+                let device_changed = self
+                    .wizard_entry_device
+                    .as_ref()
+                    .is_none_or(|entry| entry.as_deref() != self.settings.input_device.as_deref());
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;
                     // Re-entry with the engine already running: a bare
                     // start would spawn a second engine, and a no-op would
                     // leave capture on the pre-wizard microphone. Stop
                     // first so the fresh start picks up the wizard's
-                    // device choice either way.
-                    if self.engine.is_some() {
+                    // device choice either way — but only when the choice
+                    // actually changed.
+                    if self.engine.is_some() && device_changed {
+                        // stop_engine clears the engine_enabled intent
+                        // that engine_events only re-arms once the
+                        // replacement reports active; an exit inside that
+                        // window would silently drop start-on-launch. The
+                        // user provably wanted the engine running — carry
+                        // the intent across the restart.
+                        let was_enabled = self.settings.engine_enabled;
                         self.stop_engine();
+                        self.start_engine();
+                        if was_enabled {
+                            self.settings.engine_enabled = true;
+                            self.settings.save();
+                        }
+                    } else if self.engine.is_none() {
+                        self.start_engine();
                     }
-                    self.start_engine();
                 }
                 // The quiet exit is secondary chrome, not a second primary
                 // action — two filled blue buttons read as a coin flip.
@@ -411,8 +437,17 @@ impl crate::SubmarineApp {
                     self.wizard_step = None;
                     // A running engine keeps the pre-wizard input route —
                     // restart it so the microphone picked in the wizard is
-                    // the one actually captured. No-op when stopped.
-                    self.engine_setting_changed();
+                    // the one actually captured. Unchanged means no
+                    // restart at all: never interrupt call audio for a
+                    // look-but-don't-touch pass.
+                    if device_changed {
+                        let was_enabled = self.settings.engine_enabled;
+                        self.engine_setting_changed();
+                        if was_enabled && !self.settings.engine_enabled {
+                            self.settings.engine_enabled = true;
+                            self.settings.save();
+                        }
+                    }
                 }
             }
         }

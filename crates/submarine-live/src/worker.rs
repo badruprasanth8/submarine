@@ -168,14 +168,36 @@ pub(crate) fn spawn_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyHand
                 return;
             }
         };
-        let reference = match verifier.embedding(&sample) {
-            Ok(r) => r,
-            Err(err) => {
-                eprintln!("verify_gate=off reason=reference-failed {err}");
-                return;
+        // Multi-reference voiceprint (issue #238): a single embedding averaged
+        // over the whole enrollment blurs phonetic clusters, so genuine target
+        // windows score lower than they should. Measured on benchmark
+        // embeddings: max-cosine over per-chunk references nearly doubles the
+        // target cosine p10 floor (cc 0.143 -> 0.243, work 0.116 -> 0.196),
+        // which directly reduces false closures on the target voice. Slide
+        // 3 s windows at 1 s hop over the enrollment sample; cap the reference
+        // count since the per-window cost is one extra dot product each.
+        let mut references = Vec::new();
+        let chunk = 3 * 16000;
+        let hop = 16000;
+        if sample.len() >= chunk + hop {
+            let mut start = 0;
+            while start + chunk <= sample.len() && references.len() < 12 {
+                if let Ok(r) = verifier.embedding(&sample[start..start + chunk]) {
+                    references.push(r);
+                }
+                start += hop;
             }
-        };
-        println!("verify_gate=armed");
+        }
+        if references.is_empty() {
+            match verifier.embedding(&sample) {
+                Ok(r) => references.push(r),
+                Err(err) => {
+                    eprintln!("verify_gate=off reason=reference-failed {err}");
+                    return;
+                }
+            }
+        }
+        println!("verify_gate=armed refs={}", references.len());
         let mut gate = submarine_core::speaker_verify::PresenceGate::new();
         let mut cal_samples: Vec<f32> = Vec::new();
         let mut cal_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(10));
@@ -184,7 +206,10 @@ pub(crate) fn spawn_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyHand
                 Ok(e) => e,
                 Err(_) => continue,
             };
-            let c = submarine_core::speaker_verify::cosine(&emb, &reference);
+            let c = references
+                .iter()
+                .map(|r| submarine_core::speaker_verify::cosine(&emb, r))
+                .fold(f32::NEG_INFINITY, f32::max);
             let open = gate.update(c, 1000);
             if std::env::var("SUBMARINE_VERIFY_DEBUG").is_ok() {
                 println!("verify_dbg cosine={c:.3} open={open}");

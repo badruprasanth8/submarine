@@ -186,6 +186,9 @@ pub(crate) fn spawn_verify(model: &VoxLock, sample: &[f32]) -> Option<VerifyHand
             };
             let c = submarine_core::speaker_verify::cosine(&emb, &reference);
             let open = gate.update(c, 1000);
+            if std::env::var("SUBMARINE_VERIFY_DEBUG").is_ok() {
+                println!("verify_dbg cosine={c:.3} open={open}");
+            }
             if let Some(deadline) = cal_until {
                 if std::time::Instant::now() < deadline {
                     // Only open-gate samples reflect real target speech; a
@@ -352,6 +355,30 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
     let mut output_samples = 0u64;
     let mut stats_out_samples = 0u64;
     let mut stats_out_sumsq = 0.0f64;
+    // Adaptive bypass (#225): interference evidence accumulator. The input
+    // VAD watches the raw native-rate capture; when the verification gate is
+    // closed (target absent) yet the input carries sustained speech, someone
+    // else is talking — engagement holds for BYPASS_HOLD_MS afterwards.
+    // Outside engagement the extraction output is replaced by the raw input:
+    // measured in transcript space on the benchmark, phone-scenario quality
+    // returns to raw-audio level while competing-speech scenarios are
+    // unaffected because interference there is constant and engagement never
+    // lapses. Startup begins engaged: leaking voices for the first seconds
+    // of a call is worse than the extraction quality cost in a quiet room.
+    let bypass_enabled = std::env::var("SUBMARINE_BYPASS")
+        .map(|v| v != "0")
+        .unwrap_or(true);
+    let mut vad = if bypass_enabled {
+        Some(submarine_core::InputVad::new(input_rate))
+    } else {
+        None
+    };
+    const BYPASS_HOLD: Duration = Duration::from_secs(15);
+    const BYPASS_WARMUP: Duration = Duration::from_secs(20);
+    let worker_started = Instant::now();
+    let mut engaged_until: Option<Instant> = None;
+    let mut bypass_gain = 0.0f32;
+    let mut bypass_logged = false;
     let input_read_chunk = (input_rate as usize * frame_ms / 1000).max(1);
     let max_input_backlog = input_rate as usize
         * std::env::var("INPUT_BACKLOG_MS")
@@ -441,6 +468,10 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
             input_scratch.extend_from_slice(second);
         }
         chunk.commit_all();
+
+        if let Some(vad) = vad.as_mut() {
+            vad.feed(&input_scratch);
+        }
 
         converted.clear();
         let input_resample_started = Instant::now();
@@ -667,6 +698,63 @@ pub(crate) fn run_worker(input: WorkerInput) -> Result<WorkerOutput> {
                         blended.push(strength * w + (1.0 - strength) * d);
                     }
                     rendered = blended;
+                }
+            }
+            // Adaptive bypass: substitute the raw input for the extraction
+            // output when no interference has been detected recently. The
+            // extraction chain keeps running regardless — its streaming
+            // state must stay warm for the moment engagement flips back.
+            // Gate-closed regions are unaffected: the verify multiplication
+            // below silences whatever is in `rendered`, passthrough or not.
+            if let Some(vad) = vad.as_ref() {
+                let now = Instant::now();
+                let gate_closed = verify
+                    .as_ref()
+                    .map(|state| state.level == 0.0)
+                    .unwrap_or(false);
+                if gate_closed && vad.speech_probability(500) > 0.5 {
+                    engaged_until = Some(now + BYPASS_HOLD);
+                }
+                if std::env::var("SUBMARINE_BYPASS_DEBUG").is_ok() {
+                    println!(
+                        "bypass_dbg gate_closed={} vad={:.2} engaged_until={} gain={:.2}",
+                        gate_closed,
+                        vad.speech_probability(500),
+                        engaged_until.is_some_and(|u| now < u),
+                        bypass_gain
+                    );
+                }
+                let warming_up = now.duration_since(worker_started) < BYPASS_WARMUP;
+                let engaged = warming_up
+                    || engaged_until.is_some_and(|until| now < until)
+                    || verify.is_none();
+                // 30ms crossfade toward the target state — hard switches
+                // click audibly, same lesson as the verify gate.
+                let target = if engaged { 0.0 } else { 1.0 };
+                // Transition diagnostics land in the engine log — the
+                // diagnostics bundle then shows whether bypass was active
+                // when a user reports a quality problem.
+                let now_bypassed = target == 1.0;
+                if now_bypassed != bypass_logged {
+                    bypass_logged = now_bypassed;
+                    println!(
+                        "bypass={} vad_speech={:.2}",
+                        if now_bypassed { "active" } else { "engaged" },
+                        vad.speech_probability(500)
+                    );
+                }
+                if rendered.len() == input_frame.len() {
+                    let step = 1.0 / (SAMPLE_RATE as f32 * 0.030);
+                    for (x, raw) in rendered.iter_mut().zip(input_frame.iter()) {
+                        if bypass_gain < target {
+                            bypass_gain = (bypass_gain + step).min(target);
+                        } else if bypass_gain > target {
+                            bypass_gain = (bypass_gain - step).max(target);
+                        }
+                        if bypass_gain > 0.001 {
+                            *x = bypass_gain * raw + (1.0 - bypass_gain) * *x;
+                        }
+                    }
                 }
             }
             // Target-presence gating on the 16 kHz isolation output, before

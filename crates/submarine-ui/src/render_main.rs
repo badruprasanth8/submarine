@@ -28,7 +28,7 @@ impl eframe::App for crate::SubmarineApp {
             .and_then(|state| state.lock().ok())
             .map(|state| state.available.load(Ordering::Acquire))
             .unwrap_or(false);
-        // Trayless platforms (Windows/macOS today) minimize instead of quit
+        // If the tray somehow failed to appear, minimize instead of quit
         // only while audio is flowing: closing mid-meeting must not kill the
         // isolated audio, but a stopped engine gives no reason to keep the
         // window alive — there close stays a normal quit.
@@ -42,8 +42,13 @@ impl eframe::App for crate::SubmarineApp {
             self.window_visible = false;
             // Minimized works on both X11 and native Wayland; Visible(false)
             // is a no-op on Wayland, which would cancel the close without
-            // hiding anything.
+            // hiding anything. Windows has no such limitation, and hiding is
+            // the honest close-to-tray there — a minimized taskbar button is
+            // not a tray.
+            #[cfg(target_os = "linux")]
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            #[cfg(not(target_os = "linux"))]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
         self.pump_engine_events();
         self.handle_tray_commands(ctx);

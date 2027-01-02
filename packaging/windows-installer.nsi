@@ -26,6 +26,32 @@ RequestExecutionLevel user
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Upgrades must not fight a running instance: files in use silently fail
+; to overwrite on Windows, and two copies of the engine fighting over the
+; microphone is worse. Force-kill is the only correct option (a graceful
+; close just hides the window to the tray) — and we remember whether
+; Submarine was running so it comes back up after install.
+Var WasRunning
+
+Function .onInit
+  StrCpy $WasRunning "0"
+  ; /F is required: a graceful WM_CLOSE hits the close-to-tray interceptor
+  ; and merely hides the window instead of exiting. Engine state survives a
+  ; force kill by design — the app restores the running engine on launch.
+  ; taskkill exit code 0 means a process matched and was terminated
+  nsExec::Exec 'taskkill /F /IM submarine-ui.exe'
+  Pop $0
+  IntCmp $0 0 was_running check_engine check_engine
+  was_running:
+    StrCpy $WasRunning "1"
+  check_engine:
+  ; the engine child holds the audio devices regardless of UI state
+  nsExec::Exec 'taskkill /F /IM submarine-live.exe'
+  Pop $0
+  ; give the audio stack a moment to release the devices
+  Sleep 1500
+FunctionEnd
+
 Section "Install"
   SetOutPath "$INSTDIR"
   ; the CI packages the release binaries + runtime + models flat in this dir
@@ -49,9 +75,23 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Submarine" "DisplayIcon" "$INSTDIR\submarine.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Submarine" "UninstallString" "$INSTDIR\uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Submarine" "Publisher" "Submarine contributors"
+
+  ; upgrade flow: if Submarine was running when the installer started, bring
+  ; it back exactly where the user left off — an update should feel like a
+  ; refresh, not a shutdown. Detached so the installer never waits on it.
+  StrCmp $WasRunning "1" 0 done_relaunch
+    Exec '"$INSTDIR\submarine-ui.exe"'
+  done_relaunch:
 SectionEnd
 
 Section "Uninstall"
+  ; a running instance would lock the binaries and silently survive the
+  ; uninstall — kill both the UI and the engine first
+  nsExec::Exec 'taskkill /F /IM submarine-ui.exe'
+  Pop $0
+  nsExec::Exec 'taskkill /F /IM submarine-live.exe'
+  Pop $0
+  Sleep 1000
   ; user data (enrollments, settings) lives in %APPDATA%\submarine — left in
   ; place deliberately: reinstalling should not destroy voice enrollments
   Delete "$INSTDIR\*.*"

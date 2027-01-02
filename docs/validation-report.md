@@ -305,3 +305,8 @@ in every scenario.
    worker packet loop; moving it to its own thread protects weak hardware
    (#224).
 
+
+
+## Embedding-overlap analysis note (v0.7.2 research scoping)
+
+The work-scenario residual (WER 10.5% vs Krisp 7.4%) decomposes into interferer-alone windows whose embeddings score target-like. Analysis of the mechanism: mixture embeddings are dominated by the loudest voice, which is structural to speaker embeddings of overlapping speech — a stronger verification model (ECAPA-TDNN, ResNet) is unlikely to fix dominance, because the problem is not embedding quality on clean speech (input-space separation is already 0.55-0.70 target vs 0.23-0.32 interferer) but mixture composition. The promising directions are instead: (1) temporal consistency — interferer-alone passages in target-absent windows are exactly what the verification gate already closes, so the residual is overlap-specific; (2) extraction-side improvements, since cleaner target extraction reduces the interferer's embedding contribution in overlap windows; (3) multi-window evidence accumulation — single overlapping phonemes should not outweigh sustained absence. This note exists so future work does not re-measure the dead end.

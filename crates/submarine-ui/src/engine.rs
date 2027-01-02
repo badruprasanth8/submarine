@@ -182,6 +182,11 @@ impl Engine {
                 // speakers). An explicit picker is follow-up work; the
                 // system default is right for the overwhelming majority.
                 .arg("default")
+                // The engine verifies this pid is still its parent right
+                // after registering PR_SET_PDEATHSIG: exact-match reparent
+                // detection, immune to subreapers. Covers the startup race
+                // where the UI dies before the child registers.
+                .env("SUBMARINE_PARENT_PID", std::process::id().to_string())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             match speaker_command.spawn() {

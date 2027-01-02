@@ -4420,6 +4420,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cpal",
+ "libc",
  "rtrb",
  "signal-hook",
  "submarine-core",

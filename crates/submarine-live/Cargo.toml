@@ -12,3 +12,4 @@ cpal = "0.15"
 rtrb = "0.3"
 submarine-core = { path = "../submarine-core", features = ["neural-cleanup"] }
 signal-hook = "0.3"
+libc = "0.2"

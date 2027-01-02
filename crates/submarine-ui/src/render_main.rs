@@ -275,6 +275,15 @@ impl crate::SubmarineApp {
                     }
                 }
             });
+        // Same silent-failure surface as the wizard: an empty picker with a
+        // hidden OS error was the Windows field report. The error line only
+        // appears when enumeration actually failed AND the list is empty —
+        // partial enumerations still show their devices.
+        if self.devices.is_empty()
+            && let Some(error) = crate::devices_ui::last_enumeration_error()
+        {
+            ui.label(egui::RichText::new(format!("device enumeration failed: {error}")).small());
+        }
         if ui.button("Refresh devices").clicked() {
             self.devices = enumerate_selectable_inputs();
             self.output_devices = enumerate_output_devices();

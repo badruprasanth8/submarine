@@ -111,6 +111,12 @@ impl crate::SubmarineApp {
                         )
                         .color(crate::theme::amber()),
                     );
+                    // Enumeration errors used to vanish silently — the user
+                    // saw an empty list with no idea the OS had refused the
+                    // query (Windows field report). Show the actual reason.
+                    if let Some(error) = crate::devices_ui::last_enumeration_error() {
+                        ui.label(egui::RichText::new(format!("system error: {error}")).small());
+                    }
                     ui.add_space(6.0);
                 }
                 let mut selection = self.settings.input_device.clone();

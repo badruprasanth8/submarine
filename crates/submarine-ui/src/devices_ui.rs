@@ -16,16 +16,39 @@ pub(crate) fn virtual_mic_device_name() -> Option<String> {
     })
 }
 
+/// The most recent enumeration failure, surfaced in the UI instead of the
+/// silent empty-picker fallback the Windows field report hit: users saw
+/// "system default" and nothing else with no hint WHY. The picker being
+/// empty is a symptom the user can report only if the reason is visible.
+static LAST_ENUMERATION_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub(crate) fn last_enumeration_error() -> Option<String> {
+    LAST_ENUMERATION_ERROR
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+}
+
+fn note_enumeration_error(context: &str, error: &dyn std::fmt::Display) {
+    if let Ok(mut guard) = LAST_ENUMERATION_ERROR.lock() {
+        *guard = Some(format!("{context}: {error}"));
+    }
+}
+
 pub(crate) fn enumerate_output_devices() -> Vec<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     let mut names = Vec::new();
-    if let Ok(devices) = host.output_devices() {
-        for device in devices {
-            if let Ok(name) = device.name() {
-                names.push(name);
+    match host.output_devices() {
+        Ok(devices) => {
+            for device in devices {
+                match device.name() {
+                    Ok(name) => names.push(name),
+                    Err(error) => note_enumeration_error("reading a device name failed", &error),
+                }
             }
         }
+        Err(error) => note_enumeration_error("output device enumeration failed", &error),
     }
     names
 }
@@ -34,12 +57,16 @@ pub(crate) fn enumerate_input_devices() -> Vec<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
     let mut names = Vec::new();
-    if let Ok(devices) = host.input_devices() {
-        for device in devices {
-            if let Ok(name) = device.name() {
-                names.push(name);
+    match host.input_devices() {
+        Ok(devices) => {
+            for device in devices {
+                match device.name() {
+                    Ok(name) => names.push(name),
+                    Err(error) => note_enumeration_error("reading a device name failed", &error),
+                }
             }
         }
+        Err(error) => note_enumeration_error("microphone enumeration failed", &error),
     }
     names
 }

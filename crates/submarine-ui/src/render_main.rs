@@ -347,6 +347,24 @@ impl crate::SubmarineApp {
         {
             self.engine_setting_changed();
         }
+        // Speaker-side cleanup (issue #170): the receive-path half of what
+        // Krisp does. Linux-only in v1 — the toggle explains itself on other
+        // platforms rather than silently doing nothing.
+        {
+            #[cfg(target_os = "linux")]
+            let hover = "suppresses the remote party's background noise in what YOU hear — meeting audio routes through Submarine Speaker automatically";
+            #[cfg(not(target_os = "linux"))]
+            let hover = "not available on this platform yet — Linux ships first; Windows needs a second virtual cable pair (unbuilt)";
+            let mut enabled = self.settings.speaker_cleanup && cfg!(target_os = "linux");
+            if ui
+                .checkbox(&mut enabled, "Clean incoming audio (speakers)")
+                .on_hover_text(hover)
+                .changed()
+            {
+                self.settings.speaker_cleanup = enabled;
+                self.engine_setting_changed();
+            }
+        }
         // The trust loop: hearing exactly what the meeting hears — live,
         // not a recording — is what convinces first-time users the
         // isolation is real. Engine-side setting, so it needs a restart.

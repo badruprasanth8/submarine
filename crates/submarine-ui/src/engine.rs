@@ -14,6 +14,9 @@ pub(crate) enum EngineEvent {
 pub(crate) struct Engine {
     pub(crate) child: Child,
     pub(crate) events: Receiver<EngineEvent>,
+    /// Speaker-side cleanup subprocess (issue #170), Linux-only for now:
+    /// independently supervised, killed and restarted with the mic engine.
+    pub(crate) speaker_child: Option<Child>,
 }
 
 pub(crate) fn exe_binary_name(base: &str) -> String {
@@ -151,7 +154,54 @@ impl Engine {
                 }
             });
         }
-        Ok(Engine { child, events: rx })
+        // Speaker-side cleanup subprocess: a second submarine-live in
+        // `speaker` mode. Linux-only in v1 — the user-session null sink
+        // needs no admin there, while Windows requires a second cable
+        // pair the installer does not set up yet. Failure is non-fatal:
+        // the microphone path is the product's core, speaker cleanup is
+        // an enhancement.
+        let speaker_child = if settings.speaker_cleanup && cfg!(target_os = "linux") {
+            let mut speaker_command =
+                Command::new(std::env::var("SUBMARINE_LIVE_BIN").unwrap_or_else(|_| {
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| {
+                            exe.parent()
+                                .map(|dir| dir.join(exe_binary_name("submarine-live")))
+                        })
+                        .filter(|candidate| candidate.exists())
+                        .map(|candidate| candidate.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "submarine-live".to_string())
+                }));
+            speaker_command
+                .arg("speaker")
+                .arg("0")
+                .arg("clearvoice_render.monitor")
+                // Physical output: the server default sink — whatever the
+                // user has selected in the system mixer (headphones,
+                // speakers). An explicit picker is follow-up work; the
+                // system default is right for the overwhelming majority.
+                .arg("default")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            match speaker_command.spawn() {
+                Ok(child) => {
+                    println!("speaker_cleanup=started");
+                    Some(child)
+                }
+                Err(err) => {
+                    eprintln!("speaker cleanup spawn failed (non-fatal): {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok(Engine {
+            child,
+            events: rx,
+            speaker_child,
+        })
     }
 
     pub(crate) fn stop(&mut self) {
@@ -171,6 +221,14 @@ impl Engine {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(mut speaker) = self.speaker_child.take() {
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(speaker.id() as i32, libc::SIGTERM);
+            }
+            let _ = speaker.kill();
+            let _ = speaker.wait();
+        }
     }
 
     /// Some(exit_status) when the child has exited on its own.

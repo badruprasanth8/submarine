@@ -75,6 +75,12 @@ pub(crate) struct Settings {
     /// core; off by default so weak hardware decides consciously.
     #[serde(default)]
     pub(crate) neural_cleanup: bool,
+    /// Speaker-side cleanup (issue #170): intercept meeting audio output,
+    /// suppress the remote party's background noise, forward cleaned audio
+    /// to the physical output. Linux v1 — the user-session null sink needs
+    /// no admin. Windows needs a second virtual cable pair (unbuilt).
+    #[serde(default)]
+    pub(crate) speaker_cleanup: bool,
     /// Dark theme — the consumer-security-product default (Avira, NVIDIA)
     /// and the look the glowing status grammar was designed for. Light
     /// stays default for the meeting-app cohort the Zoom palette serves.
@@ -126,6 +132,7 @@ impl Default for Settings {
             // trade for most users. The loud-office crowd can opt back in;
             // the toggle remains in Settings.
             neural_cleanup: false,
+            speaker_cleanup: false,
             dark_mode: false,
             engine_enabled: false,
         }

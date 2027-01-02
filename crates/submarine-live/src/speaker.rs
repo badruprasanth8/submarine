@@ -250,8 +250,16 @@ pub(crate) fn run_speaker_cleanup(
     drop(input_stream);
     drop(output_stream);
     if let Some(previous) = restore_sink {
-        pactl_set_default_sink(&previous);
-        println!("speaker_cleanup=default-sink-restored");
+        // Only undo our own promotion. If the user picked a different
+        // output device while cleanup was active, the default is no longer
+        // the render sink — their newer choice wins over what was saved
+        // at startup.
+        if pactl_default_sink().as_deref() == Some("clearvoice_render") {
+            pactl_set_default_sink(&previous);
+            println!("speaker_cleanup=default-sink-restored");
+        } else {
+            println!("speaker_cleanup=default-sink-restore-skipped user-changed-device");
+        }
     }
     println!(
         "speaker_cleanup=stopped input_dropped:{} underruns:{} stream_errors:{}",

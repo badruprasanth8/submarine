@@ -97,7 +97,7 @@ glibc 2.35+. Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the sys
 
 ## Hardware
 
-**Position beats price: any cheap mic 3-5 cm from your mouth beats an expensive one on the desk, and re-enroll when you switch devices** — voiceprints are per-device. Buying guidance by budget lives in [docs/hardware.md](docs/hardware.md).
+**Position beats price: any cheap mic 3-5 cm from your mouth beats an expensive one on the desk, and re-enroll when you switch devices** — voiceprints are per-device. Buying guidance by budget lives in [docs/hardware.md](https://github.com/badruprasanth8/submarine/blob/main/docs/hardware.md).
 
 ## Product principles
 

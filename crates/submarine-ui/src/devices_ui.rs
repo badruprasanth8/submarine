@@ -7,14 +7,13 @@
 /// Matching only the Linux name here made the test-your-isolation panel
 /// report "virtual microphone not found" on Windows forever.
 pub(crate) fn virtual_mic_device_name() -> Option<String> {
-    let fragment = if cfg!(target_os = "windows") {
-        "CABLE Output"
-    } else {
-        "clearvoice"
-    };
-    enumerate_input_devices()
-        .into_iter()
-        .find(|name| name.contains(fragment))
+    enumerate_input_devices().into_iter().find(|name| {
+        if cfg!(target_os = "windows") {
+            crate::driver_install::is_virtual_capture(name)
+        } else {
+            name.contains("clearvoice")
+        }
+    })
 }
 
 pub(crate) fn enumerate_output_devices() -> Vec<String> {

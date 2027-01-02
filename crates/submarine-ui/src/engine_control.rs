@@ -194,6 +194,7 @@ impl crate::SubmarineApp {
                         .to_string();
                 self.driver_install_rx = None;
                 self.output_devices = crate::devices_ui::enumerate_output_devices();
+                self.input_device_names = crate::devices_ui::enumerate_input_devices();
             }
             Ok(Err(e)) => {
                 self.driver_install_msg = format!("install failed — {e}");

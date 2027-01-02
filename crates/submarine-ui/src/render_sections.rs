@@ -49,7 +49,7 @@ impl crate::SubmarineApp {
                     }
                 });
             ui.label(
-                "Pick your virtual cable's playback device (for example 'CABLE Input' on Windows)",
+                "Pick the virtual playback device (\"Submarine Virtual Output\", or \"CABLE Input\" before the rename)",
             );
 
             // Windows-only driver onboarding: no cable device means the
@@ -68,7 +68,7 @@ impl crate::SubmarineApp {
                 && let Some(cable) = self
                     .output_devices
                     .iter()
-                    .find(|name| name.contains(crate::driver_install::CABLE_NAME_FRAGMENT))
+                    .find(|name| crate::driver_install::is_virtual_render(name))
                     .cloned()
             {
                 self.settings.output_device = Some(cable);
@@ -124,6 +124,41 @@ impl crate::SubmarineApp {
                     "get the browser extension (zero admin)",
                     "https://github.com/badruprasanth8/submarine/releases/latest",
                 );
+            }
+
+            // Cable installed but still carrying the vendor name: the user
+            // hunting "Submarine" in their meeting app's microphone list
+            // finds nothing. One more elevated click rewrites the endpoint
+            // friendly names — the install payload's rebrand phase in
+            // standalone mode.
+            if cfg!(target_os = "windows")
+                && crate::driver_install::cable_present(&self.output_devices)
+                && crate::driver_install::cable_needs_rebrand(&self.input_device_names)
+            {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "The virtual microphone still shows as \"CABLE Output\" in meeting apps.",
+                    )
+                    .small(),
+                );
+                let installing = self.driver_install_rx.is_some();
+                if ui
+                    .add_enabled(
+                        !installing,
+                        egui::Button::new("Rename it to Submarine Microphone (one-time, admin)"),
+                    )
+                    .clicked()
+                {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.driver_install_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::driver_install::launch_rebrand());
+                    });
+                }
+                if !self.driver_install_msg.is_empty() {
+                    ui.label(egui::RichText::new(&self.driver_install_msg).small());
+                }
             }
         }
     }

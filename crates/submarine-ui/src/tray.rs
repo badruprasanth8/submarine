@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "linux")]
 use ksni::blocking::TrayMethods;
+#[cfg(target_os = "linux")]
 use ksni::menu::{MenuItem, StandardItem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +33,7 @@ pub struct TrayState {
     pub available: AtomicBool,
 }
 
+#[cfg(target_os = "linux")]
 /// The system-tray icon instance: owns the ksni blocking service handle so
 /// menu updates and shutdown ordering stay in one place.
 pub struct SubmarineTray {
@@ -38,6 +41,7 @@ pub struct SubmarineTray {
     state: Arc<Mutex<TrayState>>,
 }
 
+#[cfg(target_os = "linux")]
 impl ksni::Tray for SubmarineTray {
     fn id(&self) -> String {
         "submarine".into()
@@ -165,6 +169,7 @@ impl ksni::Tray for SubmarineTray {
 /// Spawns the tray service in its background thread. Returns the shared state
 /// the app mutates plus the service handle; `None` when the desktop has no
 /// tray watcher — the app then runs window-only without failing.
+#[cfg(target_os = "linux")]
 pub fn spawn_tray(
     commands: Sender<TrayCommand>,
 ) -> Option<(Arc<Mutex<TrayState>>, ksni::blocking::Handle<SubmarineTray>)> {

@@ -35,6 +35,8 @@ mod testpanel;
 mod testpanel_ui;
 mod theme;
 mod tray;
+#[cfg(windows)]
+mod tray_native;
 mod widgets;
 mod wizard;
 
@@ -48,7 +50,11 @@ use settings::{IsolationMode, Settings, private_config_dir};
 use testpanel::{Playback, TestCapture, TestPhase};
 use widgets::level_bar;
 
-use tray::{TrayCommand, TrayState, spawn_tray};
+#[cfg(target_os = "linux")]
+use tray::spawn_tray;
+use tray::{TrayCommand, TrayState};
+#[cfg(windows)]
+use tray_native::spawn_native_tray;
 
 struct SubmarineApp {
     pub(crate) settings: Settings,
@@ -158,7 +164,13 @@ struct SubmarineApp {
     pub(crate) wizard_step: Option<u8>,
     pub(crate) tray_commands: Receiver<TrayCommand>,
     pub(crate) tray_state: Option<Arc<Mutex<TrayState>>>,
+    #[cfg(target_os = "linux")]
     pub(crate) tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
+    // The native tray lives inside its pump thread for the process lifetime
+    // (muda menu items cannot cross threads) — the handle is a unit token
+    // keeping the wiring shape identical across platforms.
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) tray_handle: Option<()>,
     pub(crate) window_visible: bool,
     /// Set by the tray Quit command so the close interceptor does not
     /// swallow the shutdown it itself requested.
@@ -183,7 +195,10 @@ impl SubmarineApp {
         cc: &eframe::CreationContext<'_>,
         tray_commands: Receiver<TrayCommand>,
         tray_state: Option<Arc<Mutex<TrayState>>>,
-        tray_handle: Option<ksni::blocking::Handle<tray::SubmarineTray>>,
+        #[cfg(target_os = "linux")] tray_handle: Option<
+            ksni::blocking::Handle<tray::SubmarineTray>,
+        >,
+        #[cfg(not(target_os = "linux"))] tray_handle: Option<()>,
     ) -> Self {
         let initial_settings = Settings::load();
         theme::set_dark_mode(initial_settings.dark_mode);
@@ -413,7 +428,15 @@ fn main() -> eframe::Result<()> {
         }
     }
     let (tray_tx, tray_rx) = mpsc::channel();
+    #[cfg(target_os = "linux")]
     let tray_parts = spawn_tray(tray_tx);
+    #[cfg(windows)]
+    let tray_parts = spawn_native_tray(tray_tx).map(|state| (state, ()));
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let tray_parts: Option<(std::sync::Arc<std::sync::Mutex<tray::TrayState>>, ())> = None;
+    // macOS stays trayless for now — the tray-icon crate can build there but
+    // the validation story is unwritten, and a tray without a virtual mic
+    // behind it is decoration.
     let (tray_state, tray_handle) = match tray_parts {
         Some((state, handle)) => (Some(state), Some(handle)),
         None => (None, None),

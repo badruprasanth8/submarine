@@ -129,7 +129,10 @@ impl crate::SubmarineApp {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                     } else {
+                        #[cfg(target_os = "linux")]
                         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        #[cfg(not(target_os = "linux"))]
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                     }
                 }
                 TrayCommand::ToggleEngine => {
@@ -167,6 +170,7 @@ impl crate::SubmarineApp {
             guard.engine_running = running;
             guard.window_visible = visible;
         }
+        #[cfg(target_os = "linux")]
         if let Some(handle) = &self.tray_handle {
             handle.update(|_| {});
         }

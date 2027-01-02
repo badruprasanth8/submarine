@@ -65,6 +65,11 @@ fn main() -> Result<()> {
             speaker::ensure_render_sink()?;
         }
         let stop = Arc::new(AtomicBool::new(false));
+        // Without these handlers SIGTERM kills the process outright, which
+        // skips the default-sink restore below and leaves the system audio
+        // routed through the render sink forever (found in v0.7.5 QA).
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone());
+        let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone());
         return speaker::run_speaker_cleanup(seconds, &input_source, &output_sink, stop);
     }
 

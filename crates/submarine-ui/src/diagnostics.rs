@@ -8,7 +8,13 @@ use crate::settings::private_config_dir;
 impl crate::SubmarineApp {
     pub(crate) fn diagnostics_report(&self) -> String {
         let mut report = String::new();
-        report.push_str(&format!("submarine-ui {}\n", env!("CARGO_PKG_VERSION")));
+        // Same version source as the footer: the release pipeline injects
+        // SUBMARINE_VERSION at build time; the bare crate version is only
+        // the local-build fallback.
+        report.push_str(&format!(
+            "submarine-ui {}\n",
+            option_env!("SUBMARINE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+        ));
         report.push_str(&format!(
             "platform: {} {}\n",
             std::env::consts::OS,

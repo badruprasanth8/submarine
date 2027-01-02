@@ -440,3 +440,31 @@ pub(crate) fn record_ring(
         crate::theme::text_primary(),
     );
 }
+
+/// The enrollment reading-script panel: shows the phonetically balanced
+/// script the user can read aloud while recording, so the voiceprint
+/// captures their full sound range rather than whatever narrow band they
+/// improvise. Guidance, not a requirement — natural speech works too.
+pub(crate) fn enrollment_script_panel(ui: &mut egui::Ui) {
+    egui::Frame::new()
+        .fill(egui::Color32::from_rgba_unmultiplied(88, 198, 237, 14))
+        .stroke(egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_unmultiplied(88, 198, 237, 60),
+        ))
+        .rounding(egui::Rounding::same(8))
+        .inner_margin(egui::Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Read this aloud while recording — or just talk naturally:")
+                    .small()
+                    .color(crate::theme::text_secondary()),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(crate::enrollment::ENROLLMENT_SCRIPT)
+                    .size(14.5)
+                    .color(crate::theme::text_primary()),
+            );
+        });
+}

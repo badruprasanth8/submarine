@@ -80,8 +80,18 @@ fn main() -> Result<()> {
         unsafe {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             // If the parent already died before we registered, we have
-            // been reparented and nobody will ever signal us again.
-            if libc::getppid() == 1 {
+            // been reparented and nobody will ever signal us again. The
+            // UI passes its own pid so the check is exact — comparing
+            // against 1 alone misses reparenting to a living subreaper
+            // (systemd --user, container init).
+            let parent_alive = match std::env::var("SUBMARINE_PARENT_PID")
+                .ok()
+                .and_then(|pid| pid.parse::<i32>().ok())
+            {
+                Some(expected) => libc::getppid() == expected,
+                None => libc::getppid() != 1,
+            };
+            if !parent_alive {
                 return Err(anyhow!(
                     "speaker cleanup aborted: parent died before startup"
                 ));

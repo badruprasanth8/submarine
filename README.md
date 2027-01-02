@@ -33,6 +33,7 @@ Feature surface beyond the live microphone:
 - **Studio mode** — drop any recording (wav/mp3/m4a/flac/ogg) in the app, get a cleaned WAV back. Same neural chain, fully on-device, no upload, no limits. What Adobe Podcast Enhance charges a subscription and a cloud upload for.
 - **Isolation-strength dial (30–100%)** — full voiceprint isolation at 100, or blend in natural room tone lower down so your voice never sounds over-processed. The control NVIDIA users mass-downgraded to keep and Adobe paywalls; nobody else free and open-source has it.
 - **Hear yourself (headphones)** — live monitor of exactly what the meeting hears, not a recording. The fastest way to trust what the isolation does.
+- **Speaker-side cleanup** — the other half of Krisp: strips the *remote party's* background noise from what you hear. Meeting audio routes through Submarine automatically (virtual speaker becomes the system default while enabled), noise is suppressed at full 48 kHz bandwidth, clean audio forwards to your headphones. Linux today; Windows needs a second virtual cable pair (issue #244).
 - **Speaker-verification presence gating** — a small speaker-embedding model continuously verifies the output voice is yours; when you stop talking and the room takes over, output closes to silence within ~2 seconds and reopens when you speak again. Thresholds calibrate themselves from your enrollment on your microphone — no configuration.
 - **Continual on-device voice learning** — the voiceprint refines itself as you use the app and persists per-device across restarts: your Bluetooth headset, wired mic, and laptop mic each keep their own profile.
 - **Trust surface** — `docs/trust.md`: measured memory footprint (~105 MB), complete network-behavior audit, honest uninstall semantics, and the anti-roadmap (no accounts, no telemetry, no feature-creep).
@@ -62,7 +63,7 @@ Measured in the validation spike:
 - Linux browser/WebRTC capture through a virtual microphone was demonstrated in the prototype.
 - Forced SSE2 legacy-mode inference with the q8mlp x7 model used about **23% of one modern 2.4 GHz core at 40 ms frames** and about **89 MB RSS**.
 
-The flagship verification: on Krisp's own published benchmark the shipped v0.7 chain scores call-center corpus WER **11.1% against their paid flagship's 11.2%** while leaking fewer background words — see the table at the top and `docs/validation-report.md` for the full method, all reproducible. Honest remainders: overlapping same-level speech is physically hard, and overlapping same-level speech remains physically hard.
+The flagship verification: on Krisp's own published benchmark the shipped v0.7 chain scores call-center corpus WER **11.1% against their paid flagship's 11.2%** while leaking fewer background words — see the table at the top and `docs/validation-report.md` for the full method, all reproducible. Honest remainder: overlapping same-level speech is physically hard.
 
 ## Install (no admin required)
 

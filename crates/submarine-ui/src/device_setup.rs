@@ -122,7 +122,7 @@ mod imp {
                     continue;
                 };
                 let name = value.to_string();
-                if !name.contains(super::CABLE_CAPTURE_FRAGMENT) {
+                if !crate::driver_install::is_virtual_capture(&name) {
                     continue;
                 }
                 let id = device

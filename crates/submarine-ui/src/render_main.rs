@@ -3,7 +3,9 @@
 //! test panel, and engine log each frame.
 
 use crate::autostart::apply_autostart;
-use crate::devices_ui::{enumerate_output_devices, enumerate_selectable_inputs};
+use crate::devices_ui::{
+    enumerate_input_devices, enumerate_output_devices, enumerate_selectable_inputs,
+};
 use crate::settings::{IsolationMode, Profile};
 use eframe::egui;
 use std::sync::atomic::Ordering;
@@ -276,6 +278,7 @@ impl crate::SubmarineApp {
         if ui.button("Refresh devices").clicked() {
             self.devices = enumerate_selectable_inputs();
             self.output_devices = enumerate_output_devices();
+            self.input_device_names = enumerate_input_devices();
         }
 
         self.render_output_section(ui);

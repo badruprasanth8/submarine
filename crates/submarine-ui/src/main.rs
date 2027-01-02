@@ -125,6 +125,7 @@ struct SubmarineApp {
     /// block for seconds, and doing it per frame freezes the UI solid
     /// (the "hanging" reported in user testing).
     pub(crate) output_devices: Vec<String>,
+    pub(crate) input_device_names: Vec<String>,
     /// In-flight driver install result channel — the download+launch runs
     /// on a worker thread because it blocks for seconds (network) and the
     /// render thread must never wait on it.
@@ -234,6 +235,7 @@ impl SubmarineApp {
             engine_meter_level: 0.0,
             devices: enumerate_selectable_inputs(),
             output_devices: enumerate_output_devices(),
+            input_device_names: crate::devices_ui::enumerate_input_devices(),
             driver_install_rx: None,
             driver_install_msg: String::new(),
             enrollment_status: if enrollment_path().exists() {

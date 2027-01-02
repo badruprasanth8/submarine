@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/submarine.svg" alt="Submarine logo" width="180">
+  <img src="assets/brand/submarine-tile.svg" alt="Submarine logo" width="180">
 </p>
 
 <h1 align="center">Submarine</h1>

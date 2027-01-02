@@ -19,6 +19,7 @@ pub mod neural_cleanup;
 pub mod resample;
 pub mod runtime;
 pub mod speaker_verify;
+pub mod vad;
 pub mod voxlock;
 pub mod wav;
 
@@ -44,6 +45,7 @@ pub use acceleration::{
 pub use gain::OutputGain;
 pub use hardware::{HardwareInfo, detect_hardware};
 pub use resample::{FixedInputSincResampler, FixedOutputSincResampler, StreamingLinearResampler};
+pub use vad::InputVad;
 pub use voxlock::{InferenceStats, InferenceSummary, IsolationStream, VoxLock};
 pub use wav::{
     ENROLLMENT_SAMPLES, fit_enrollment_phrases, fit_enrollment_sample, read_wav, write_wav,

@@ -396,6 +396,15 @@ impl crate::SubmarineApp {
         ui.separator();
         ui.horizontal(|ui| {
             if ui
+                .button("Re-run setup wizard")
+                .on_hover_text(
+                    "reopens the first-run walkthrough — re-enroll on a new microphone or redo a botched first setup",
+                )
+                .clicked()
+            {
+                self.wizard_step = Some(0);
+            }
+            if ui
                 .button("Copy diagnostics")
                 .on_hover_text(
                     "copies versions, settings, device state and the recent engine log — paste it into a bug report",

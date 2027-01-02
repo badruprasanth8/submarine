@@ -176,6 +176,8 @@ impl crate::SubmarineApp {
                     )
                     .color(crate::theme::amber()),
                 );
+                ui.add_space(8.0);
+                crate::widgets::enrollment_script_panel(ui);
                 ui.add_space(10.0);
                 let recording = self.recorder.is_some();
                 let label = if recording {

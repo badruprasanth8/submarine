@@ -686,3 +686,14 @@ pub(crate) fn quality_grade(quality: &EnrollmentQuality) -> &'static str {
         "strong"
     }
 }
+
+/// Phonetically balanced reading script shown during enrollment recording.
+/// Adapted from the classic Harvard sentences — wide phoneme coverage in
+/// ~15 seconds at a natural reading pace, so the voiceprint learns the
+/// user's full sound range rather than the narrow band of whatever they
+/// improvise. Reading is guidance, not a requirement: natural speech works.
+pub const ENROLLMENT_SCRIPT: &str = "The birch canoe slid on the smooth planks. \
+Glue the sheet to the dark blue background. \
+It's easy to tell the depth of a well. \
+Rice is often served in round bowls. \
+The juice of lemons makes fine punch.";

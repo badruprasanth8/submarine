@@ -22,6 +22,9 @@ impl crate::SubmarineApp {
             .small()
             .color(crate::theme::amber()),
         );
+        ui.add_space(4.0);
+        crate::widgets::enrollment_script_panel(ui);
+        ui.add_space(4.0);
         // Scan-progress grammar while recording: the circular ring
         // filling toward 15 s, elapsed time inside, the record dot
         // pulsing with live voice level. Replaces the wall-of-text

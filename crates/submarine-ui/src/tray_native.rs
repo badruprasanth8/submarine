@@ -78,6 +78,23 @@ pub fn spawn_native_tray(commands: Sender<TrayCommand>) -> Option<Arc<Mutex<Tray
             let engine_id = engine_item.id().clone();
             let quit_id = quit_item.id().clone();
             loop {
+                // tray-icon's own contract: on Windows an event loop must
+                // run on the thread that owns the tray — without message
+                // dispatch the shell icon and tooltip still draw (Windows
+                // renders those itself) but no click ever reaches the
+                // window procedure, which is exactly the "right-click does
+                // nothing" the first Windows field report hit.
+                #[cfg(target_os = "windows")]
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+                    };
+                    let mut msg: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
                 // Menu activations → tray commands. The channels are global
                 // statics in tray-icon; draining them here keeps the egui
                 // loop free of platform event plumbing.

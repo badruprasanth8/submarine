@@ -205,16 +205,41 @@ impl Engine {
     }
 
     pub(crate) fn stop(&mut self) {
-        // SIGTERM first: the engine unloads its virtual microphone modules on
-        // the clean shutdown path. Fall back to SIGKILL only if it ignores us.
+        // SIGTERM both engines first: the mic engine unloads its virtual
+        // microphone modules and the speaker engine restores the system
+        // default sink on their clean shutdown paths. Both need the grace
+        // window — an immediate SIGKILL or an early return leaks either the
+        // virtual devices or, worse, a running speaker process that keeps
+        // the system audio routed through Submarine after the app is gone.
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(self.child.id() as i32, libc::SIGTERM);
+        }
+        if let Some(speaker) = &self.speaker_child {
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(speaker.id() as i32, libc::SIGTERM);
+            }
+        }
         #[cfg(unix)]
         {
-            unsafe {
-                libc::kill(self.child.id() as i32, libc::SIGTERM);
-            }
+            let mut mic_done = false;
+            let mut speaker_done = self.speaker_child.is_none();
             for _ in 0..20 {
-                if self.child.try_wait().ok().flatten().is_some() {
-                    return;
+                if !mic_done && self.child.try_wait().ok().flatten().is_some() {
+                    mic_done = true;
+                }
+                if !speaker_done {
+                    if let Some(speaker) = &mut self.speaker_child {
+                        if speaker.try_wait().ok().flatten().is_some() {
+                            speaker_done = true;
+                        }
+                    } else {
+                        speaker_done = true;
+                    }
+                }
+                if mic_done && speaker_done {
+                    break;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
@@ -222,10 +247,6 @@ impl Engine {
         let _ = self.child.kill();
         let _ = self.child.wait();
         if let Some(mut speaker) = self.speaker_child.take() {
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(speaker.id() as i32, libc::SIGTERM);
-            }
             let _ = speaker.kill();
             let _ = speaker.wait();
         }

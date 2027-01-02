@@ -193,15 +193,13 @@ jobs:
           node-version: 20
       - name: Fetch model weights
         run: |
-          mkdir -p ext-models
-          base="https://huggingface.co/YamiSukkehirho/voxlock-distill/resolve/5fe7d0f22e05d0dea42c1283dcecd426d847d497/x7-longcall-fd64x4-h256/final"
-          for f in enroll_fp16.onnx chunk_int8.ort; do
-            curl -fL --retry 3 -o "ext-models/$f" "$base/$f"
-          done
+          # Same pinned VoxLock-SVD-7.49M artifacts the desktop archives ship —
+          # one script, one revision, no divergence between surfaces.
+          ./scripts/download-models.sh ext-models
       - name: Assemble and zip extension
         run: |
           MODEL_DIR="$PWD/ext-models" bash extension/fetch-models.sh
-          test -f extension/chunk_int8.ort && test -f extension/ort.min.js
+          test -f extension/chunk_int8.onnx && test -f extension/ort.min.js
           cd extension && zip -qr ../submarine-extension.zip . -x 'test/*' -x 'fetch-models.sh'
       - uses: actions/upload-artifact@v4
         with:

@@ -5,9 +5,10 @@
 // Node at 0.9999 correlation with the Rust output), and posts back
 // processed audio.
 //
-// Model files ship inside the extension: chunk_int8.ort + enroll_fp16.onnx
-// are the same artifacts the desktop release bundles, so behavior is
-// identical across the two surfaces.
+// Model files ship inside the extension: chunk_int8.onnx + enroll.onnx are
+// the same VoxLock-SVD-7.49M artifacts the desktop release bundles, so
+// behavior is identical across the two surfaces — and ~15 MB smaller than
+// the previous x7-longcall generation.
 
 // SUBMARINE_BASE is prepended by the page hook when it rebuilds this
 // script as a blob worker (page contexts cannot construct workers from
@@ -21,7 +22,7 @@ try {
 
 const FFT_SIZE = 512;
 const PAD = 256;
-const HOP = 256;
+const HOP = 128; // SVD architecture streams at hop 128 (voxlock 1.3.x), not the 256 of the earlier x7-longcall export
 
 function squaredHann() {
   const w = new Float32Array(FFT_SIZE);
@@ -147,20 +148,27 @@ async function init(data) {
   try {
     ort.env.wasm.wasmPaths = SUBMARINE_BASE;
     const [enrollSession, chunkSession] = await Promise.all([
-      ort.InferenceSession.create(SUBMARINE_BASE + 'enroll_fp16.onnx', { executionProviders: ['wasm'] }),
-      ort.InferenceSession.create(SUBMARINE_BASE + 'chunk_int8.ort', { executionProviders: ['wasm'] }),
+      ort.InferenceSession.create(SUBMARINE_BASE + 'enroll.onnx', { executionProviders: ['wasm'] }),
+      ort.InferenceSession.create(SUBMARINE_BASE + 'chunk_int8.onnx', { executionProviders: ['wasm'] }),
     ]);
     session = chunkSession;
-    // enrollment: 3 s phrases at 16 kHz, same contract as the desktop app
-    const enrollInput = data.enrollment.length >= 48000
-      ? data.enrollment.subarray(0, 48000).slice()
-      : data.enrollment;
+    // enrollment: exactly 3 s at 16 kHz — the SVD enroll model takes a
+    // fixed [1, 48000] input. Truncate longer, zero-pad shorter (the popup
+    // records 5 s, so padding is the rare path).
+    let enrollInput;
+    if (data.enrollment.length >= 48000) {
+      enrollInput = data.enrollment.subarray(0, 48000).slice();
+    } else {
+      enrollInput = new Float32Array(48000);
+      enrollInput.set(data.enrollment);
+    }
     const eout = await enrollSession.run({
       enroll: new ort.Tensor('float32', enrollInput, [1, enrollInput.length]),
     });
     const conditioning = { enrollN: eout.enroll_n, k: eout.k, v: eout.v };
-    // x7-longcall production architecture; matches the Rust fallback shape
-    stream = new IsolationStream(conditioning, [4, 32, 128]);
+    // VoxLock-SVD-7.49M production architecture (h/c state [3, 32, 256]);
+    // same layout the Rust engine reads dynamically from the model
+    stream = new IsolationStream(conditioning, [3, 32, 256]);
     port = data.port;
     port.onmessage = (event) => {
       if (event.data.input) onInput(event.data.input);

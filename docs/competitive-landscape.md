@@ -129,13 +129,59 @@ video (background segmentation). Confirms PipeWire virtual-device patterns on Li
 - Earbud-control apps (hundreds of stars combined) are evidence of how much users
   care about noise control in general — marketing resonance, not technology.
 
+## 4b. Late additions: Muted and Kelvin
+
+Surfaced after the first survey pass (user-sourced, both pushed the same week):
+
+### Muted ([yyyutakaaa/Muted](https://github.com/yyyutakaaa/Muted), Windows, MIT, active)
+**The closest product-concept competitor that exists.** Free Windows tray app:
+voiceprint enrollment ("Tune to my voice" stores a 512-dim embedding in
+`%LOCALAPPDATA%`), a Meeting mode that "takes out one other person in the room",
+speaker-side cleanup, echo cancellation, RNNoise/DPDFNet for the lighter modes,
+self-updating installer. VB-CABLE-based like everyone. 12 stars — brand new.
+Notably honest positioning table (admits unsigned installer, cable requirement).
+UX worth studying: animated two-circle voice visual, per-setting hover
+explanations, guided tour, Scoop distribution. Where Submarine is ahead:
+verification gate (drift resistance), full-band output, Linux support, benchmark
+validation against Krisp. Where they are ahead: echo cancellation ships, UX polish,
+Windows-native single focus. Watch this project.
+
+### Kelvin ([ilyabazhenov/kelvin](https://github.com/ilyabazhenov/kelvin), macOS, closed source)
+macOS 14+ Apple Silicon mic app — DPDFNet suppression, no extraction. The repo is
+marketing-only (site + releases; source closed). Two things worth taking:
+"Kelvin Mic" appears as a **regular system microphone** on macOS — proof the
+virtual-mic integration on modern macOS is solved in the wild (mechanism unknown,
+closed) — and the marketing itself: the "Sound 2700K" warmth metaphor, voice tone
+presets (As is / Clearer / Warmer / Broadcast), and a 6-second before/after
+self-test. Copy and UX inspiration for our own voice-enrichment surface.
+
+## 4c. Measured: alkove Focus on our harness (2027-01-02)
+
+Focus was run through `scripts/check-offline-quality.py` on our standard fixtures
+(full detail in [#258](https://github.com/badruprasanth8/submarine/issues/258)):
+
+| metric | Submarine | Focus |
+|---|---|---|
+| interferer rejection, target absent | **−45.9 dB** | −2.0 dB |
+| noise attenuation | −24.1 dB | **−72.0 dB** |
+| target retention | **+6.0 dB** | −0.6 dB |
+| output bandwidth | full-band | 8 kHz |
+
+The headline: **Focus drifts toward the interferer when the enrolled user is
+absent** — exactly the failure mode our verification gate prevents. The gate
+architecture is a validated product moat, not just an implementation detail.
+Focus's stationary-noise suppression is far stronger than ours; a lightweight
+post-extraction spectral stage is the candidate improvement from this finding.
+
 ## 5. Positioning update
 
 The 2026-12 thesis in `marketing-positioning.md` survives this survey with one
 amendment:
 
-- Still true: **no open-source end-user product isolates your voice from other
-  voices.** getsu/NoNoise/MeowMic are suppression; plugins are suppression.
+- Amended 2027-01-02: **Muted now exists** — an MIT Windows app with voiceprint
+  enrollment that removes one other voice. The "empty niche" is ours alone only on
+  Linux/macOS and on the verification/full-band axis; expect the Windows niche to
+  be contested within months. getsu/NoNoise/MeowMic remain suppression-only.
 - Amendment: **Alkove now exists** — open weights, voiceprint extraction that
   benchmarks in our class, Rust, but SDK-only, 16 kHz-only, and aimed at voice-agent
   developers rather than end-user meetings. They are one desktop-app shell away from

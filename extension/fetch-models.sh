@@ -1,18 +1,18 @@
 #!/bin/bash
 # Fetch the model and WASM runtime artifacts the extension bundles.
-# These are the same files the desktop release ships (x7-longcall chunk,
-# fp16 enroll) plus onnxruntime-web's WASM runtime. Kept out of git for
+# These are the same files the desktop release ships (VoxLock-SVD-7.49M
+# chunk + enroll) plus onnxruntime-web's WASM runtime. Kept out of git for
 # size; run this once after cloning before loading the extension.
 set -e
 cd "$(dirname "$0")"
 
 MODEL_SRC="${MODEL_DIR:-}"
-if [ -n "$MODEL_SRC" ] && [ -f "$MODEL_SRC/chunk_int8.ort" ]; then
-  cp "$MODEL_SRC/chunk_int8.ort" "$MODEL_SRC/enroll_fp16.onnx" .
+if [ -n "$MODEL_SRC" ] && [ -f "$MODEL_SRC/chunk_int8.onnx" ]; then
+  cp "$MODEL_SRC/chunk_int8.onnx" "$MODEL_SRC/enroll.onnx" .
   echo "copied models from $MODEL_SRC"
-elif [ ! -f chunk_int8.ort ]; then
+elif [ ! -f chunk_int8.onnx ]; then
   echo "model files not present and MODEL_DIR not set." >&2
-  echo "copy chunk_int8.ort + enroll_fp16.onnx from a desktop release archive, or set MODEL_DIR." >&2
+  echo "copy chunk_int8.onnx + enroll.onnx from a desktop release archive (svd-7.49m), or set MODEL_DIR." >&2
   exit 1
 fi
 

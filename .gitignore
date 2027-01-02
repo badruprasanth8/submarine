@@ -21,6 +21,8 @@ site/content/docs/
 # extension binary artifacts — fetched by extension/fetch-models.sh
 extension/chunk_int8.ort
 extension/enroll_fp16.onnx
+extension/chunk_int8.onnx
+extension/enroll.onnx
 extension/ort.min.js
 extension/ort-wasm-simd-threaded.wasm
 extension/ort-wasm-simd-threaded.mjs

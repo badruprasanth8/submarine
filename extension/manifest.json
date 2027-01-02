@@ -42,8 +42,8 @@
         "processor-worklet.js",
         "ort.min.js",
         "ort-wasm-simd-threaded.wasm",
-        "chunk_int8.ort",
-        "enroll_fp16.onnx",
+        "chunk_int8.onnx",
+        "enroll.onnx",
         "ort-wasm-simd-threaded.mjs"
       ],
       "matches": [

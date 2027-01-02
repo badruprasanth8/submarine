@@ -11,6 +11,7 @@
 }
 #neurons {
   position: absolute;
+  pointer-events: none;
   inset: 0;
   width: 100%;
   height: 100%;
@@ -116,12 +117,18 @@ table.bench td.num { font-variant-numeric: tabular-nums; }
     <div class="demo-card demo-before">
       <h3>Before — what your mic hears</h3>
       <p>Speech buried in office noise.</p>
-      <audio controls preload="metadata" src="{{ "audio/before.ogg" | relURL }}"></audio>
+      <audio controls preload="metadata">
+        <source src="{{ "audio/before.ogg" | relURL }}" type="audio/ogg">
+        <source src="{{ "audio/before.mp3" | relURL }}" type="audio/mpeg">
+      </audio>
     </div>
     <div class="demo-card demo-after">
       <h3>After — what the meeting hears</h3>
       <p>The same moment through Submarine.</p>
-      <audio controls preload="metadata" src="{{ "audio/after.ogg" | relURL }}"></audio>
+      <audio controls preload="metadata">
+        <source src="{{ "audio/after.ogg" | relURL }}" type="audio/ogg">
+        <source src="{{ "audio/after.mp3" | relURL }}" type="audio/mpeg">
+      </audio>
     </div>
   </div>
 </section>

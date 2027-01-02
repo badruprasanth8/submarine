@@ -70,6 +70,23 @@ fn main() -> Result<()> {
         // routed through the render sink forever (found in v0.7.5 QA).
         let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, stop.clone());
         let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, stop.clone());
+        // Parent-death signal: the UI's graceful stop path only runs when
+        // the UI itself exits cleanly — a crash or SIGKILL skips every
+        // destructor, so nobody is left to stop us and the system audio
+        // stays routed through the render sink (found in v0.7.5 QA round
+        // two). The kernel delivers us SIGTERM when the parent dies for
+        // any reason, and the handlers above make that a clean shutdown.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            // If the parent already died before we registered, we have
+            // been reparented and nobody will ever signal us again.
+            if libc::getppid() == 1 {
+                return Err(anyhow!(
+                    "speaker cleanup aborted: parent died before startup"
+                ));
+            }
+        }
         return speaker::run_speaker_cleanup(seconds, &input_source, &output_sink, stop);
     }
 

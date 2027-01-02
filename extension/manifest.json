@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Submarine Voice Isolation",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Isolates your voice from background noise and other talkers in browser meetings. Runs entirely on-device; audio never leaves the machine.",
   "permissions": [
     "storage",
@@ -13,7 +13,11 @@
   ],
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Submarine Voice Isolation"
+    "default_title": "Submarine Voice Isolation",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
   },
   "background": {
     "service_worker": "background.js"
@@ -46,5 +50,12 @@
         "*://*/*"
       ]
     }
-  ]
+  ],
+  "homepage_url": "https://github.com/badruprasanth8/submarine",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
 }

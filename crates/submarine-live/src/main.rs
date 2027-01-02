@@ -28,6 +28,7 @@ mod devices;
 mod drift;
 mod quality;
 mod runloop;
+mod speaker;
 mod stream_io;
 mod virtualmic;
 mod worker;
@@ -42,6 +43,31 @@ use virtualmic::VirtualMic;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+
+    // Speaker-side cleanup mode (issue #170): `submarine-live speaker
+    // DURATION render_monitor_source physical_output_sink`. Independent of
+    // the microphone pipeline — no enrollment, no voiceprint, noise
+    // suppression only. The UI supervises it as a second process when the
+    // user enables speaker cleanup.
+    if args.get(1).map(String::as_str) == Some("speaker") {
+        let seconds: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let input_source = args
+            .get(3)
+            .map(String::as_str)
+            .unwrap_or("clearvoice_render.monitor")
+            .to_string();
+        let output_sink = args
+            .get(4)
+            .map(String::as_str)
+            .unwrap_or("default")
+            .to_string();
+        if input_source == "clearvoice_render.monitor" {
+            speaker::ensure_render_sink()?;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        return speaker::run_speaker_cleanup(seconds, &input_source, &output_sink, stop);
+    }
+
     let enrollment_path = args
         .get(1)
         .map(String::as_str)

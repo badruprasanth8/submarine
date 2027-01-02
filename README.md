@@ -62,7 +62,7 @@ Measured in the validation spike:
 - Linux browser/WebRTC capture through a virtual microphone was demonstrated in the prototype.
 - Forced SSE2 legacy-mode inference with the q8mlp x7 model used about **23% of one modern 2.4 GHz core at 40 ms frames** and about **89 MB RSS**.
 
-The flagship verification: on Krisp's own published benchmark the shipped v0.7 chain scores call-center corpus WER **11.1% against their paid flagship's 11.2%** while leaking fewer background words — see the table at the top and `docs/validation-report.md` for the full method, all reproducible. Honest remainders: overlapping same-level speech is physically hard, and phone-quality input without competing speech still pays a small extraction cost (the adaptive-bypass fix is in progress — issue #225).
+The flagship verification: on Krisp's own published benchmark the shipped v0.7 chain scores call-center corpus WER **11.1% against their paid flagship's 11.2%** while leaking fewer background words — see the table at the top and `docs/validation-report.md` for the full method, all reproducible. Honest remainders: overlapping same-level speech is physically hard, and overlapping same-level speech remains physically hard.
 
 ## Install (no admin required)
 
@@ -74,7 +74,7 @@ Download for your platform from the [latest release](https://github.com/badrupra
 | macOS arm64 | **`submarine-macos-arm64.dmg`** | drag Submarine.app to Applications. Unsigned for now: first launch needs right-click → Open. |
 | Linux x64 | **`submarine-linux-x64.AppImage`** | one file — `chmod +x`, run. Uses your user-session PulseAudio/PipeWire virtual microphone. (`.tar.gz` also available.) |
 | Linux arm64 | `submarine-linux-arm64.tar.gz` | extract anywhere |
-| Windows arm64 | `submarine-windows-arm64.zip` | extract anywhere |
+| Windows arm64 | — | currently unbuildable: upstream tract-linalg cannot link on Windows/aarch64 (see release.yml note); use the browser extension on these machines |
 
 The model weights are bundled inside every download — installation is the whole setup. Platform minimums: Windows 10+, macOS 14+, glibc ≥ 2.35 Linux. Windows reaches meetings through the one-click VB-CABLE driver install inside the app (one-time admin prompt); macOS virtual-microphone is still unbuilt (issue #9) — there the extension below is how you get into meetings today.
 
@@ -93,6 +93,25 @@ measured numbers, the browser-internals evidence, and the honest gap list.
 Platform minimums: Windows 10+, macOS 14+ (the bundled ONNX
 Runtime 1.32 is built for the macOS 14 SDK), or 64-bit Linux with
 glibc 2.35+. Run `submarine-ui` (or `submarine-ui.exe`). The app sits in the system tray, creates a virtual microphone meeting apps can select, and needs no administrator rights at any point: autostart uses per-user freedesktop entries / registry Run keys, and the audio devices are user-session virtual devices.
+
+## Hardware: the cheapest upgrade is mic distance
+
+Submarine's isolation improves sharply when your voice dominates the input, and the single biggest lever is physics, not price: **a microphone 3-5 cm from your mouth captures your voice roughly 20 dB above the office noise** before any processing runs. That is why the call-center scenario (all boom headsets) is the benchmark's best-case. Any cheap headset or clip mic near your mouth beats a premium laptop mic at half a meter.
+
+What works well, in rough order of value:
+
+| Setup | Cost | Notes |
+|---|---|---|
+| Budget wired headset with boom (Zebronics, Frontech, Logitech H111) | ₹400-900 / $5-12 | best value — the mic sits at your mouth; software does the rest |
+| USB headset with boom (Logitech H390 class) | ₹2,000-2,500 / $25-30 | better mic element, built-in basic noise reduction |
+| Cheap lavalier/lapel mic clipped to your collar | ₹300-700 / $5-10 | close enough to help; watch clothing rustle |
+| Bluetooth earbuds/headset | already owned | works — but Bluetooth mics drop to narrowband 8-16 kHz quality, so your voice loses some richness; enroll on the device you actually use |
+| Laptop built-in mic | free | worst case — farthest from your mouth, closest to the keyboard |
+
+Two setup tips whatever you use:
+
+1. **Re-enroll on each device.** Voiceprints are per-device — the verification gate calibrates to that mic's acoustics. Switching mics without re-enrolling is the most common cause of the gate misjudging your voice.
+2. **Position beats price.** A ₹500 boom at your mouth outperforms a ₹15,000 microphone on the desk. Get the mic close first, spend money second.
 
 ## Product principles
 

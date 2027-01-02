@@ -14,7 +14,16 @@ env:
   ORT_VERSION: "1.32.0"
 
 jobs:
+  # E2E + benchmark gate: no release artifacts build unless the full
+  # validation suite passes — live virtual-microphone capture with metrics
+  # gate, browser WebRTC end-to-end, offline quality, office-babble gates,
+  # and the benchmark matrix. User direction 2027-01-02: "in ci have e2e
+  # only if all e2e with bench mark passes we proceed with build".
+  validate:
+    uses: ./.github/workflows/audio-validation.yml
+
   package:
+    needs: validate
     strategy:
       fail-fast: false
       matrix:

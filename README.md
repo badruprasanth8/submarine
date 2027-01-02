@@ -1,4 +1,13 @@
-# Submarine
+<p align="center">
+  <img src="assets/brand/submarine.svg" alt="Submarine logo" width="180">
+</p>
+
+<h1 align="center">Submarine</h1>
+
+<p align="center">
+  <strong>Silence the office, keep your voice.</strong><br>
+  Open-source real-time voice isolation for Windows, macOS, and Linux.
+</p>
 
 **Your colleagues are not noise.** Noise cancellers — Krisp, NVIDIA Broadcast, the ones built into Zoom and Teams — treat every voice as speech worth keeping: yours comes through, but so does the colleague behind you, because architecturally they cannot tell voices apart. Submarine learns **your** voice and removes everyone else's. Open source, on-device, no account, zero setup.
 

@@ -261,9 +261,18 @@ fn no_file_chosen_message() -> String {
     }
 }
 
+/// Linux-only worker-thread entry: the portal dialog works fine off the
+/// UI thread there (QA-proven) and keeping it off the egui loop means
+/// tray Stop/Quit commands still process while the chooser is open.
+#[cfg(target_os = "linux")]
+pub(crate) fn start_studio_job(enrollment_paths: Vec<PathBuf>) -> StudioJob {
+    start_studio_job_inner(None, enrollment_paths)
+}
+
 /// The file picker must run on the UI thread: inside the worker the
 /// dialog had no owner window — on Windows it opened behind everything
 /// or not at all, and users reported browse simply doing nothing.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn pick_recording_dialog() -> Option<PathBuf> {
     rfd::FileDialog::new()
         .add_filter(

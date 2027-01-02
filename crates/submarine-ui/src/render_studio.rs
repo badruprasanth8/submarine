@@ -1,7 +1,6 @@
 //! Studio card rendering: pick a recording, clean it on-device, save a WAV.
 
 use crate::enrollment::enrollment_members;
-use crate::studio::{pick_recording_dialog, start_studio_job_for};
 use eframe::egui;
 
 impl crate::SubmarineApp {
@@ -169,16 +168,30 @@ impl crate::SubmarineApp {
                 .clicked();
             if zone_clicked || button_clicked {
                 self.studio_status.clear();
-                // The picker runs here on the UI thread — inside the worker
-                // it opened ownerless behind the window on Windows and read
-                // as "upload not possible".
-                match pick_recording_dialog() {
+                // Linux keeps the worker-thread picker: the portal dialog
+                // is QA-proven there and the egui loop stays live, so tray
+                // Stop/Quit commands process while the chooser is open.
+                #[cfg(target_os = "linux")]
+                {
+                    let paths = enrollment_members()
+                        .into_iter()
+                        .map(|(_, path)| path)
+                        .collect();
+                    self.studio_job = Some(crate::studio::start_studio_job(paths));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                // Windows/macOS: the picker runs here on the UI thread —
+                // inside the worker it opened ownerless behind the window
+                // and read as "upload not possible".
+                #[cfg(not(target_os = "linux"))]
+                match crate::studio::pick_recording_dialog() {
                     Some(path) => {
                         let paths = enrollment_members()
                             .into_iter()
                             .map(|(_, path)| path)
                             .collect();
-                        self.studio_job = Some(start_studio_job_for(path, paths));
+                        self.studio_job = Some(crate::studio::start_studio_job_for(path, paths));
                         ui.ctx()
                             .request_repaint_after(std::time::Duration::from_millis(200));
                     }

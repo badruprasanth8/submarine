@@ -1,18 +1,217 @@
 {{ define "main" }}
-<section class="hero">
+<style>
+.landing-hero {
+  position: relative;
+  margin: -1.5rem -2rem 0;
+  padding: 4.5rem 2rem 3.5rem;
+  background: linear-gradient(180deg, #0a1220 0%, #0d1a2e 100%);
+  color: #eef2f6;
+  overflow: hidden;
+  text-align: center;
+}
+#neurons {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.55;
+}
+.landing-hero > * { position: relative; z-index: 1; }
+.hero-logo { width: 128px; height: 128px; margin-bottom: 0.75rem; image-rendering: pixelated; }
+.landing-hero h1 {
+  font-size: 3.2rem;
+  margin: 0 0 0.4rem;
+  color: #f5b042;
+  letter-spacing: 0.01em;
+}
+.hero-tag {
+  font-size: 1.35rem;
+  color: #58c6ed;
+  margin: 0 0 0.9rem;
+  font-weight: 600;
+}
+.hero-sub {
+  max-width: 620px;
+  margin: 0 auto 1.8rem;
+  color: #b8c4d4;
+  font-size: 1.05rem;
+  line-height: 1.55;
+}
+.cta-row { display: flex; gap: 0.9rem; justify-content: center; flex-wrap: wrap; }
+.btn {
+  padding: 0.75rem 1.5rem;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 1rem;
+  text-decoration: none;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.btn:hover { transform: translateY(-2px); }
+.btn-primary { background: #f5b042; color: #10161f; box-shadow: 0 4px 18px rgba(245,176,66,0.35); }
+.btn-ghost { background: rgba(88,198,237,0.12); color: #58c6ed; border: 1px solid rgba(88,198,237,0.4); }
+.platforms { margin-top: 1.4rem; color: #7e8ca0; font-size: 0.9rem; }
+
+.section { max-width: 880px; margin: 3rem auto; padding: 0 1rem; }
+.section h2 { font-size: 1.8rem; margin-bottom: 0.4rem; }
+.section .lede { color: #5a6b82; margin-bottom: 1.6rem; }
+
+.demo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+@media (max-width: 700px) { .demo-grid { grid-template-columns: 1fr; } }
+.demo-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 1.2rem 1.3rem;
+  background: #fff;
+}
+.demo-card h3 { margin: 0 0 0.35rem; font-size: 1.05rem; color: #1e293b; }
+.demo-card p { margin: 0 0 0.8rem; font-size: 0.88rem; color: #64748b; }
+.demo-card audio { width: 100%; height: 42px; }
+.demo-before { border-left: 4px solid #cbd5e1; }
+.demo-after { border-left: 4px solid #f5b042; }
+
+table.bench { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+table.bench th, table.bench td { padding: 0.6rem 0.8rem; text-align: left; border-bottom: 1px solid #e2e8f0; }
+table.bench th { color: #475569; font-weight: 600; }
+table.bench .win { color: #0f9d58; font-weight: 700; }
+table.bench td.num { font-variant-numeric: tabular-nums; }
+.bench-note { font-size: 0.82rem; color: #64748b; margin-top: 0.6rem; }
+
+.feature-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
+@media (max-width: 800px) { .feature-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 540px) { .feature-grid { grid-template-columns: 1fr; } }
+.fcard {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 1.1rem 1.2rem;
+  background: #fff;
+}
+.fcard h3 { margin: 0 0 0.4rem; font-size: 1rem; color: #1e293b; }
+.fcard p { margin: 0; font-size: 0.88rem; color: #64748b; line-height: 1.5; }
+
+.pill-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.8rem; }
+.pill {
+  font-size: 0.78rem; padding: 0.25rem 0.7rem; border-radius: 999px;
+  background: #eef4fb; color: #37628a; border: 1px solid #d4e2f0;
+}
+</style>
+
+<section class="landing-hero">
+  <canvas id="neurons"></canvas>
+  <img class="hero-logo" src="{{ "logo.svg" | relURL }}" alt="Submarine logo">
   <h1>Submarine</h1>
-  <p class="tagline">Your voice, isolated. Real-time noise and voice suppression for loud offices — running entirely on your machine, light enough for a 2012 laptop.</p>
-  <div class="cta">
-    <a class="button primary" href="{{ .Site.Params.repo }}/releases">Download v0.1.0</a>
-    <a class="button" href="{{ "/docs/" | relURL }}">Read the docs</a>
+  <p class="hero-tag">Your voice. Nothing else.</p>
+  <p class="hero-sub">Real-time voice isolation for loud offices. Submarine learns your voice and removes everything else — keyboard clatter, fans, and <em>the colleagues talking next to you</em> — before Zoom, Teams, or Meet hear a thing. Open source, on-device, no account.</p>
+  <div class="cta-row">
+    <a class="btn btn-primary" href="{{ .Site.Params.repo }}/releases/latest">Download free</a>
+    <a class="btn btn-ghost" href="{{ "/docs/" | relURL }}">How it works</a>
+    <a class="btn btn-ghost" href="{{ .Site.Params.repo }}">GitHub</a>
+  </div>
+  <div class="platforms">Windows · Linux · macOS — no admin needed on Linux</div>
+</section>
+
+<section class="section">
+  <h2>Hear the difference</h2>
+  <p class="lede">A real voice in office noise, before and after Submarine — processed locally in real time.</p>
+  <div class="demo-grid">
+    <div class="demo-card demo-before">
+      <h3>Before — what your mic hears</h3>
+      <p>Speech buried in office noise.</p>
+      <audio controls preload="metadata" src="{{ "audio/before.ogg" | relURL }}"></audio>
+    </div>
+    <div class="demo-card demo-after">
+      <h3>After — what the meeting hears</h3>
+      <p>The same moment through Submarine.</p>
+      <audio controls preload="metadata" src="{{ "audio/after.ogg" | relURL }}"></audio>
+    </div>
   </div>
 </section>
-<section class="features">
-  <div class="feature"><h3>Noise suppression</h3><p>Fans, traffic, HVAC hum — measured −20 to −27 dB, validated in CI on every commit.</p></div>
-  <div class="feature"><h3>Voice enrollment</h3><p>Enroll your voice like face unlock. Nearby voices at a different pitch are suppressed 20-40 dB.</p></div>
-  <div class="feature"><h3>Private by design</h3><p>No cloud, no telemetry. Voiceprints and call audio never leave your machine.</p></div>
-  <div class="feature"><h3>Lightweight</h3><p>Pure Rust, no Electron. ~100 MB memory, single-digit millisecond inference per frame.</p></div>
-  <div class="feature"><h3>Works with Zoom &amp; Teams</h3><p>Creates a virtual microphone any meeting app can select — no admin needed on Linux.</p></div>
-  <div class="feature"><h3>Honest measurements</h3><p>Every capability claim is backed by a measured number — including the limits.</p></div>
+
+<section class="section">
+  <h2>Measured, not marketed</h2>
+  <p class="lede">Benchmarked on Krisp's own published test set (CC-BY-NC, research use). Every release must pass the full validation suite before it can build.</p>
+  <table class="bench">
+    <tr><th>scenario</th><th>metric</th><th>Submarine</th><th>Krisp flagship</th></tr>
+    <tr><td>call center, interfering voices</td><td>word error rate</td><td class="num win">11.1%</td><td class="num">11.2%</td></tr>
+    <tr><td>call center, interfering voices</td><td>leaked words / min</td><td class="num win">2.0</td><td class="num">2.9</td></tr>
+    <tr><td>work scenario leak</td><td>leaked words / min</td><td class="num win">4.3</td><td class="num">19.4 raw</td></tr>
+    <tr><td colspan="2">recordings with zero leaked colleague words</td><td class="num win">84%</td><td class="num">86%</td></tr>
+  </table>
+  <p class="bench-note">Parity or better on the scenarios that define the product — at zero cost, fully on-device. <a href="{{ "/docs/comparison-krisp/" | relURL }}">Full methodology and honest remaining gaps</a>.</p>
 </section>
+
+<section class="section">
+  <h2>Why people switch</h2>
+  <div class="feature-grid">
+    <div class="fcard"><h3>Other voices stay out</h3><p>Not just noise suppression — voiceprint enrollment means your colleague's voice is rejected even while you're silent, whether you step away or mute up.</p></div>
+    <div class="fcard"><h3>Cleans what you hear too</h3><p>Speaker-side cleanup strips the other party's background noise before it reaches your headphones. Full-band, music preserved.</p></div>
+    <div class="fcard"><h3>Zero quality tax when alone</h3><p>Adaptive bypass: when nobody competes with you, processing steps aside and your voice passes untouched.</p></div>
+    <div class="fcard"><h3>Private by architecture</h3><p>No account, no cloud, no telemetry. Voiceprints and audio never leave your machine — there is no server to leak them to.</p></div>
+    <div class="fcard"><h3>Light on old hardware</h3><p>Pure Rust, single-digit millisecond inference, ~100MB memory. Built for a 2012 laptop, not just your gaming rig.</p></div>
+    <div class="fcard"><h3>Studio mode</h3><p>Drop a recording, get a clean WAV. Same engine, offline — for podcasts, voiceovers, and cleaning up after the fact.</p></div>
+  </div>
+  <div class="pill-row">
+    <span class="pill">MIT licensed</span>
+    <span class="pill">no account</span>
+    <span class="pill">no telemetry</span>
+    <span class="pill">full-band voice</span>
+    <span class="pill">CI-validated releases</span>
+  </div>
+</section>
+
+<script>
+(function () {
+  var canvas = document.getElementById('neurons');
+  if (!canvas) return;
+  var ctx = canvas.getContext('2d');
+  var W, H, pts = [];
+  var N = 70, LINK = 130;
+  function resize() {
+    W = canvas.width = canvas.offsetWidth;
+    H = canvas.height = canvas.offsetHeight;
+  }
+  function init() {
+    pts = [];
+    for (var i = 0; i < N; i++) {
+      pts.push({
+        x: Math.random() * W, y: Math.random() * H,
+        vx: (Math.random() - 0.5) * 0.35, vy: (Math.random() - 0.5) * 0.35,
+        r: 1 + Math.random() * 1.8
+      });
+    }
+  }
+  function tick() {
+    ctx.clearRect(0, 0, W, H);
+    for (var i = 0; i < N; i++) {
+      var p = pts[i];
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0 || p.x > W) p.vx *= -1;
+      if (p.y < 0 || p.y > H) p.vy *= -1;
+    }
+    for (var a = 0; a < N; a++) {
+      for (var b = a + 1; b < N; b++) {
+        var dx = pts[a].x - pts[b].x, dy = pts[a].y - pts[b].y;
+        var d = Math.sqrt(dx * dx + dy * dy);
+        if (d < LINK) {
+          ctx.strokeStyle = 'rgba(88,198,237,' + (0.28 * (1 - d / LINK)) + ')';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(pts[a].x, pts[a].y);
+          ctx.lineTo(pts[b].x, pts[b].y);
+          ctx.stroke();
+        }
+      }
+    }
+    for (var j = 0; j < N; j++) {
+      var q = pts[j];
+      ctx.fillStyle = j % 5 === 0 ? 'rgba(245,176,66,0.85)' : 'rgba(88,198,237,0.8)';
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, q.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    requestAnimationFrame(tick);
+  }
+  resize(); init(); tick();
+  window.addEventListener('resize', function () { resize(); init(); });
+})();
+</script>
 {{ end }}

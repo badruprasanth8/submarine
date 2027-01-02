@@ -17,6 +17,7 @@ OUT = ROOT / "site" / "content" / "docs"
 TITLES = {
     "architecture": "Architecture",
     "backlog": "Product backlog",
+    "comparison-krisp": "Comparison with Krisp",
     "compression-fallback": "Compression fallback research",
     "enrollment-modes": "Enrollment modes",
     "execution-providers": "GPU/NPU execution providers",

@@ -163,6 +163,15 @@ struct SubmarineApp {
     pub(crate) model_missing: bool,
     /// Some(step) while the first-run onboarding wizard is active.
     pub(crate) wizard_step: Option<u8>,
+    /// The input device as it was when the wizard opened — re-entry
+    /// restarts a running engine only when this actually changed, so a
+    /// look-but-don't-touch pass through the wizard never interrupts
+    /// call audio.
+    pub(crate) wizard_entry_device: Option<Option<String>>,
+    /// enrollment_saved_at as it was when the wizard opened — a re-save
+    /// during the pass means the running engine holds a stale voiceprint
+    /// and must restart even when the input device never changed.
+    pub(crate) wizard_entry_enrollment_at: Option<Option<std::time::Instant>>,
     pub(crate) tray_commands: Receiver<TrayCommand>,
     pub(crate) tray_state: Option<Arc<Mutex<TrayState>>>,
     #[cfg(target_os = "linux")]
@@ -247,6 +256,8 @@ impl SubmarineApp {
             enrollment_saved_at: None,
             studio_finished_at: None,
             wizard_last_step: -1,
+            wizard_entry_device: None,
+            wizard_entry_enrollment_at: None,
             wizard_step_switched_at: std::time::Instant::now(),
             room_competing_since: None,
             room_warned_at: None,

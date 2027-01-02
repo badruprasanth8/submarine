@@ -396,6 +396,28 @@ impl crate::SubmarineApp {
         ui.separator();
         ui.horizontal(|ui| {
             if ui
+                .button("Re-run setup wizard")
+                .on_hover_text(
+                    "reopens the first-run walkthrough — re-enroll on a new microphone or redo a botched first setup",
+                )
+                .clicked()
+            {
+                // Entering the wizard mid-recording must not carry the
+                // in-progress take along: after a microphone switch the
+                // wizard's Stop-and-save would write the OLD microphone's
+                // audio into the NEW microphone's enrollment slot.
+                self.recorder = None;
+                self.recorder_started_at = None;
+                self.recording_device = None;
+                // Re-enumerate on entry — the primary re-entry motivation
+                // is a newly plugged microphone, which the cached
+                // launch-time list does not know about.
+                self.devices = crate::devices_ui::enumerate_selectable_inputs();
+                self.wizard_entry_device = Some(self.settings.input_device.clone());
+                self.wizard_entry_enrollment_at = Some(self.enrollment_saved_at);
+                self.wizard_step = Some(0);
+            }
+            if ui
                 .button("Copy diagnostics")
                 .on_hover_text(
                     "copies versions, settings, device state and the recent engine log — paste it into a bug report",

@@ -132,6 +132,16 @@ impl crate::SubmarineApp {
                 {
                     selection = None;
                 }
+                // Hotplug mid-wizard: the list was enumerated at entry, but
+                // a microphone plugged in while the wizard is open only
+                // appears after a manual refresh.
+                if ui
+                    .button("refresh list")
+                    .on_hover_text("scan again — use after plugging in a microphone")
+                    .clicked()
+                {
+                    self.devices = crate::devices_ui::enumerate_selectable_inputs();
+                }
                 if selection != self.settings.input_device {
                     self.settings.input_device = selection;
                     self.settings.save();
@@ -383,14 +393,78 @@ impl crate::SubmarineApp {
                     }
                 }
                 ui.add_space(16.0);
+                // Re-entry change detection: restarting an engine whose
+                // input route never changed interrupts live call audio
+                // for nothing — the virtual microphone drops for the
+                // restart window. First-run entry never sets the marker,
+                // which correctly reads as "changed".
+                // Read, never take: this render pass runs many times
+                // before the click, and consuming the marker on the first
+                // frame would make every finish look like a change.
+                let device_changed = self
+                    .wizard_entry_device
+                    .as_ref()
+                    .is_none_or(|entry| entry.as_deref() != self.settings.input_device.as_deref());
+                // Re-enrollment is the other reason to re-enter: a save
+                // during this pass leaves the running engine holding the
+                // old voiceprint, so it must restart even when the
+                // microphone never changed.
+                // Voiceprint-using modes only: in no-filter mode the engine
+                // never reads an enrollment, so re-enrolling changes nothing
+                // and restarting would interrupt call audio for zero effect.
+                let uses_voiceprint = !matches!(
+                    self.settings.mode,
+                    crate::settings::IsolationMode::GroupNoFilter
+                );
+                let enrollment_changed = uses_voiceprint
+                    && self
+                        .wizard_entry_enrollment_at
+                        .as_ref()
+                        .is_some_and(|entry| *entry != self.enrollment_saved_at);
+                let restart_needed = device_changed || enrollment_changed;
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;
-                    self.start_engine();
+                    // Re-entry with the engine already running: a bare
+                    // start would spawn a second engine, and a no-op would
+                    // leave capture on the pre-wizard microphone. Stop
+                    // first so the fresh start picks up the wizard's
+                    // device choice either way — but only when the choice
+                    // actually changed.
+                    if self.engine.is_some() && restart_needed {
+                        // stop_engine clears the engine_enabled intent
+                        // that engine_events only re-arms once the
+                        // replacement reports active; an exit inside that
+                        // window would silently drop start-on-launch. The
+                        // user provably wanted the engine running — carry
+                        // the intent across the restart.
+                        let was_enabled = self.settings.engine_enabled;
+                        self.stop_engine();
+                        self.start_engine();
+                        if was_enabled {
+                            self.settings.engine_enabled = true;
+                            self.settings.save();
+                        }
+                    } else if self.engine.is_none() {
+                        self.start_engine();
+                    }
                 }
                 // The quiet exit is secondary chrome, not a second primary
                 // action — two filled blue buttons read as a coin flip.
                 if ui.button("Finish without starting").clicked() {
                     self.wizard_step = None;
+                    // A running engine keeps the pre-wizard input route —
+                    // restart it so the microphone picked in the wizard is
+                    // the one actually captured. Unchanged means no
+                    // restart at all: never interrupt call audio for a
+                    // look-but-don't-touch pass.
+                    if restart_needed {
+                        let was_enabled = self.settings.engine_enabled;
+                        self.engine_setting_changed();
+                        if was_enabled && !self.settings.engine_enabled {
+                            self.settings.engine_enabled = true;
+                            self.settings.save();
+                        }
+                    }
                 }
             }
         }

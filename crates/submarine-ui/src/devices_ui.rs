@@ -118,6 +118,11 @@ pub(crate) fn enumerate_selectable_inputs() -> Vec<(String, String)> {
     } else {
         enumerate_input_devices()
             .into_iter()
+            // The virtual cable's capture endpoint must never be a
+            // selectable microphone: output routes into the same cable,
+            // so picking it feeds processed audio back as input — a
+            // feedback loop a user confirmed seeing in the picker.
+            .filter(|name| !crate::driver_install::is_virtual_capture(name))
             .map(|name| (name.clone(), name))
             .collect()
     }

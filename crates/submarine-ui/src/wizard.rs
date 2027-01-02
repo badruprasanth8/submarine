@@ -132,6 +132,16 @@ impl crate::SubmarineApp {
                 {
                     selection = None;
                 }
+                // Hotplug mid-wizard: the list was enumerated at entry, but
+                // a microphone plugged in while the wizard is open only
+                // appears after a manual refresh.
+                if ui
+                    .button("refresh list")
+                    .on_hover_text("scan again — use after plugging in a microphone")
+                    .clicked()
+                {
+                    self.devices = crate::devices_ui::enumerate_selectable_inputs();
+                }
                 if selection != self.settings.input_device {
                     self.settings.input_device = selection;
                     self.settings.save();
@@ -385,12 +395,24 @@ impl crate::SubmarineApp {
                 ui.add_space(16.0);
                 if Self::primary_button(ui, "Finish and start engine").clicked() {
                     self.wizard_step = None;
+                    // Re-entry with the engine already running: a bare
+                    // start would spawn a second engine, and a no-op would
+                    // leave capture on the pre-wizard microphone. Stop
+                    // first so the fresh start picks up the wizard's
+                    // device choice either way.
+                    if self.engine.is_some() {
+                        self.stop_engine();
+                    }
                     self.start_engine();
                 }
                 // The quiet exit is secondary chrome, not a second primary
                 // action — two filled blue buttons read as a coin flip.
                 if ui.button("Finish without starting").clicked() {
                     self.wizard_step = None;
+                    // A running engine keeps the pre-wizard input route —
+                    // restart it so the microphone picked in the wizard is
+                    // the one actually captured. No-op when stopped.
+                    self.engine_setting_changed();
                 }
             }
         }

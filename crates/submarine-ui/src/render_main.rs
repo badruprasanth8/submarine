@@ -402,6 +402,17 @@ impl crate::SubmarineApp {
                 )
                 .clicked()
             {
+                // Entering the wizard mid-recording must not carry the
+                // in-progress take along: after a microphone switch the
+                // wizard's Stop-and-save would write the OLD microphone's
+                // audio into the NEW microphone's enrollment slot.
+                self.recorder = None;
+                self.recorder_started_at = None;
+                self.recording_device = None;
+                // Re-enumerate on entry — the primary re-entry motivation
+                // is a newly plugged microphone, which the cached
+                // launch-time list does not know about.
+                self.devices = crate::devices_ui::enumerate_selectable_inputs();
                 self.wizard_step = Some(0);
             }
             if ui

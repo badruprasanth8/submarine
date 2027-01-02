@@ -88,9 +88,10 @@ open answer.
 ## Validation assets (the credibility engine)
 
 - **Krisp Voice Isolation Benchmark** — 265 real recordings, public,
-  cc-by-nc. Industry-standard WER + background-words-leaked scoring. Our
-  engine family tops this benchmark already (VoxLock line); we publish
-  as-shipped zero-setup numbers.
+  cc-by-nc. Industry-standard WER + background-words-leaked scoring.
+  Verified v0.7.0 as shipped, zero-setup: call-center WER 11.1% vs their
+  paid flagship's 11.2%, leak 2.2 vs 2.9 words/min, 84% of recordings
+  zero-leak (their 86%). Full tables in docs/validation-report.md.
 - **DNSMOS / DNSMOS P.835** — Microsoft's non-intrusive perceptual metric,
   correlates with human ratings (PCC 0.94-0.98). Personalized mode penalizes
   interfering speakers — literally designed for our category.

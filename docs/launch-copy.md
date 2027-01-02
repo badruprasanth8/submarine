@@ -1,8 +1,9 @@
 # Launch copy drafts (2027-01-01)
 
 Pre-drafted per the playbook research: freeze 48h before submission, factual
-only, no roadmap promises, honest caveats included. Numbers marked [BENCH]
-fill in from docs/validation-report.md when the benchmark run completes.
+only, no roadmap promises, honest caveats included. Benchmark numbers are
+the verified v0.7.0 results from docs/validation-report.md (speaker-verification
+gating, enrollment-time calibration — all shipped).
 
 ## Show HN (Tuesday-Thursday morning, US time)
 
@@ -23,10 +24,13 @@ Body draft:
 >
 > Validation, because audio claims are cheap: we run the full chain against
 > Krisp's own published Voice Isolation Benchmark (265 real office/call-center
-> recordings) — [BENCH: WER improvement and leak numbers vs raw and vs Krisp's
-> processed outputs], scored with the published method (corpus WER, jiwer,
-> Parakeet TDT). DNSMOS P.835 perceptual scores and reproducible scripts are
-> in the repo.
+> recordings). On their hardest scenario — real call centers — we score
+> 11.1% corpus WER against 11.2% for Krisp's paid flagship, while leaking
+> fewer background words per minute (2.2 vs 2.9). Across all scenarios 84%
+> of recordings leak zero background words at all (their 86%; unprocessed
+> audio leaks in 64% more). Scored with the published method (corpus WER,
+> jiwer, Parakeet TDT). DNSMOS P.835 perceptual scores and reproducible
+> scripts are in the repo.
 >
 > Honest caveats: overlapping speech separation is physically hard — at
 > extreme noise voice naturalness degrades (we publish the tradeoff, both
@@ -36,7 +40,7 @@ Body draft:
 >
 > Architecture: Rust, cpal audio, ONNX Runtime, a noise-fine-tuned speaker
 > extraction model (VoxLock family, Apache-2.0), continual on-device voiceprint
-> learning, virtual microphone via VB-CABLE(Win)/PipeWire(Linux)/BlackHole-esque(macOS).
+> learning, speaker-verification presence gating, virtual microphone via VB-CABLE(Win)/PipeWire(Linux)/BlackHole-esque(macOS).
 > Happy to answer anything about the continual-learning or the measurement
 > methodology — both are documented in docs/.
 
@@ -61,7 +65,9 @@ First comment draft:
 > your ear test? And if you try it in a real call, Settings → Copy
 > diagnostics gives you a one-click report we can actually act on.
 >
-> Validated on Krisp's published benchmark — [BENCH one-liner]. Repo linked —
+> Validated on Krisp's published benchmark: 11.1% call-center WER vs their
+> paid flagship's 11.2%, fewer leaked background words (2.2 vs 2.9/min), and
+> voice quality statistically identical to theirs by DNSMOS. Repo linked —
 > issues and PRs very welcome.
 
 ## README hero (refresh)
@@ -72,7 +78,8 @@ table, install. Proposed lead:
 > **Your colleagues are not noise.** Noise cancellers can't tell voices
 > apart — yours comes through, but so does everyone else's. Submarine learns
 > your voice and removes the other people in the room. Open source,
-> on-device, zero setup. Validated on Krisp's own benchmark: [BENCH table].
+> on-device, zero setup. Validated on Krisp's own benchmark — call-center
+> parity with their paid flagship (11.1% vs 11.2% WER) while free and open.
 
 ## Communities wave (after HN/PH, one per day, tailored)
 
@@ -119,4 +126,11 @@ table:
 >
 > Validated on Krisp's own published benchmark — 265 real office/call-center
 > recordings, scored with the published method, against Krisp's own
-> processed audio: [BENCH TABLE]
+> processed audio:
+
+> | scenario | raw audio | Krisp VI 2.5 (paid) | Submarine v0.7 (free) |
+> |---|---|---|---|
+> | call center — corpus WER | 29.8% | 11.2% | **11.1%** |
+> | work — corpus WER | 31.0% | 7.4% | **10.5%** |
+> | call center — leaked words/min | 68.7 | 2.9 | **2.2** |
+> | recordings leaking zero background words | 36% | 86% | **84%** |

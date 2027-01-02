@@ -69,3 +69,21 @@ Exit criteria:
 - SIMD/FP16 acceleration is enabled only when measured faster and correct.
 - GPU/NPU support is included only where it improves end-to-end call metrics.
 - x86-64 and ARM64 release tiers are documented and tested.
+
+## Milestone 5 — Krisp-tier validation (in progress, v0.7.0 shipped)
+
+- [x] Speaker-verification presence gating — target-absent interferer speech
+  silenced to digital zero (#221, validated end-to-end)
+- [x] Enrollment-time gate calibration — per-device thresholds (#222/#223)
+- [x] Verification inference off the audio thread (#224/#230)
+- [x] Verified benchmark parity: call-center WER 11.1% vs Krisp flagship
+  11.2%, leak 2.2 vs 2.9 words/min (#226-#231, docs/validation-report.md)
+- [#225 adaptive bypass](https://github.com/badruprasanth8/submarine/issues/225) —
+  skip extraction when no competing speech (closes phone-scenario cost)
+- Work-scenario residual: embedding overlap — interferers whose voice scores
+  target-like (15.6% of interferer windows). Model-quality research item.
+
+Exit criteria:
+
+- Ahead of Krisp VI 2.5 on every benchmark scenario.
+- Naturalness parity confirmed by listener testing, not only DNSMOS.

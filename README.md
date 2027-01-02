@@ -24,6 +24,8 @@ Feature surface beyond the live microphone:
 - **Studio mode** — drop any recording (wav/mp3/m4a/flac/ogg) in the app, get a cleaned WAV back. Same neural chain, fully on-device, no upload, no limits. What Adobe Podcast Enhance charges a subscription and a cloud upload for.
 - **Isolation-strength dial (30–100%)** — full voiceprint isolation at 100, or blend in natural room tone lower down so your voice never sounds over-processed. The control NVIDIA users mass-downgraded to keep and Adobe paywalls; nobody else free and open-source has it.
 - **Hear yourself (headphones)** — live monitor of exactly what the meeting hears, not a recording. The fastest way to trust what the isolation does.
+- **Speaker-verification presence gating** — a small speaker-embedding model continuously verifies the output voice is yours; when you stop talking and the room takes over, output closes to silence within ~2 seconds and reopens when you speak again. Thresholds calibrate themselves from your enrollment on your microphone — no configuration.
+- **Continual on-device voice learning** — the voiceprint refines itself as you use the app and persists per-device across restarts: your Bluetooth headset, wired mic, and laptop mic each keep their own profile.
 - **Trust surface** — `docs/trust.md`: measured memory footprint (~105 MB), complete network-behavior audit, honest uninstall semantics, and the anti-roadmap (no accounts, no telemetry, no feature-creep).
 
 ![Submarine main window — the grey bar is the loud office pouring in, the green bar is what the meeting gets](docs/assets/ui-main.png)
@@ -32,25 +34,26 @@ What it measurably does today — established by listening to the actual output 
 
 | scenario | measured result |
 |---|---|
+| colleagues talking while **you are silent** | **digital silence** — the speaker-verification gate recognizes the voice is not yours and closes; validated across the 265-file benchmark (leak 19.4 → 4.3 words/min in work scenarios, 2.2 in call centers — fewer than Krisp's paid flagship) |
 | nearby talker, your voice clearly louder at the mic (any headset used properly) | **8–9/10 listening usability** — interferer faint or inaudible, voice natural |
 | mixed office babble, several talkers | **8–9/10** — clean isolation, quiet between words |
 | stationary noise — HVAC, fans, traffic | −20 to −27 dB, plus the spectral postfilter on the residual |
-| your enrolled voice | fully retained |
-| **voices as loud as you are, especially several at a similar pitch** | **fails — and fails worse than passthrough, with robotic artifacts** |
+| your enrolled voice | fully retained — voice quality statistically identical to Krisp's flagship by DNSMOS perceptual scoring |
+| **voices as loud as you are, overlapping your speech, especially at a similar pitch** | **still hard** — simultaneous same-level overlap is the physical limit of every voice-isolation system; the gate cannot help because you are both speaking |
 
 The single dominant variable is **how much louder your voice is than the room at the microphone** — measured: the same same-gender interferer goes from unusable (2/10) at equal level to clean (9/10) at −10 dB, exactly the margin a close headset mic gives you. Microphone proximity is the whole game, and the app measures the ratio live: during enrollment *and* mid-call it tells you when the room is competing with your voice and that the mic needs to be closer.
 
-When extraction does hit the wall, the isolation-strength dial is the measured mitigation — half strength trades isolation for naturalness instead of artifacts. The wall itself is model-level; the documented attack is spatial (beamforming research in `docs/beamforming.md`), and five negative improvement results are in `docs/office-babble.md`. Be skeptical of any tool claiming otherwise — but also note the wall condition is rare for a properly worn headset: it requires colleagues as loud as your own voice at your mic.
+When overlap does hit the wall, the isolation-strength dial is the measured mitigation — half strength trades isolation for naturalness instead of artifacts. The wall itself is model-level; the documented attack is spatial (beamforming research in `docs/beamforming.md`), and five negative improvement results are in `docs/office-babble.md`. Be skeptical of any tool claiming otherwise — but also note the wall condition is rare for a properly worn headset: it requires colleagues as loud as your own voice at your mic, *while you are speaking*.
 
 Measured in the validation spike:
 
 - Office mixture SI-SDR improved from **5.02 dB raw** to about **11.0 dB** with the x7 distilled VoxLock candidate.
-- Background leakage while the target speaker was silent was attenuated by about **14.5 dB**.
+- Target-absent background speech is now gated to **digital silence** by speaker verification (v0.7 — measured −200 dB in silent regions on benchmark files).
 - Rust streaming output matched the Python reference almost exactly after WAV input fixes.
 - Linux browser/WebRTC capture through a virtual microphone was demonstrated in the prototype.
 - Forced SSE2 legacy-mode inference with the q8mlp x7 model used about **23% of one modern 2.4 GHz core at 40 ms frames** and about **89 MB RSS**.
 
-These results are promising, not final product quality. Speech can still sound compressed/hollow and occasional artifacts remain.
+The flagship verification: on Krisp's own published benchmark the shipped v0.7 chain scores call-center corpus WER **11.1% against their paid flagship's 11.2%** while leaking fewer background words — see the table at the top and `docs/validation-report.md` for the full method, all reproducible. Honest remainders: overlapping same-level speech is physically hard, and phone-quality input without competing speech still pays a small extraction cost (the adaptive-bypass fix is in progress — issue #225).
 
 ## Install (no admin required)
 

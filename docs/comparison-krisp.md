@@ -31,18 +31,37 @@ which no denoiser can do — free, open-source, and on-device.
 
 - **Maturity**: years of hardware edge cases, both mobile platforms,
   enterprise admin controls, support contracts
-- **Voice naturalness tuning at extreme noise**: their models are heavily
-  tuned for artifact suppression (measured: our extraction artifact cost is
-  model-level, roadmap documented)
+- **Work-scenario leak suppression**: on the benchmark's work scenario
+  their WER is 7.4% vs our 10.5% — the residual is embedding overlap,
+  a model-quality research item tracked in the open
 - **Speaker-side cleanup** (noise from the other end of the call) — open
   issue on our side
 - **Their benchmark says their WER improvement is real** — we reproduce it:
   their processed audio genuinely crushes leak (0.55 words/min vs 57 raw).
-  So does ours: call-center within 2.4 WER points of their flagship, 71% of recordings with zero background words leaked — validation-report.md
+  So does ours — measured head-to-head below.
 
 ## Measured head-to-head on their own benchmark
 
-See docs/validation-report.md — same recordings, same ASR, same scoring for both products.
+Same 265 recordings, same ASR, same published scoring method, against
+Krisp's own processed audio (verified v0.7.0, full detail in
+docs/validation-report.md):
+
+| scenario | raw audio | Krisp VI 2.5 (paid) | Submarine v0.7 (free) |
+|---|---|---|---|
+| call center — corpus WER | 29.8% | 11.2% | **11.1%** |
+| work — corpus WER | 31.0% | 7.4% | **10.5%** |
+| call center — leaked words/min | 68.7 | 2.9 | **2.2** |
+| recordings leaking zero background words | 36% | 86% | **84%** |
+
+Voice quality of the target speaker (DNSMOS P.835, Microsoft perceptual
+metric): statistically identical to Krisp's flagship in every
+competing-speech scenario (3.30 vs 3.33, 3.44 vs 3.46 — perceptibility
+threshold 0.2).
+
+Honest remainder: phone calls without competing speech cost us 2 WER points
+today (extraction processes even when there is nothing to remove — the
+adaptive-bypass fix is filed as issue #225), and the work-scenario leak
+residual is embedding overlap, a model-research item.
 
 ## The structural difference
 

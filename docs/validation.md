@@ -1,5 +1,11 @@
 # Validation evidence and gates
 
+> **Current canonical evidence: [validation-report.md](validation-report.md)** —
+> verified v0.7.0 results on Krisp's published 265-file benchmark
+> (call-center WER 11.1% vs flagship 11.2%, leak 2.2 vs 2.9 words/min,
+> speaker-verification gating validated end-to-end). This file is the
+> milestone-gate history; the report is the living numbers.
+
 Submarine proceeds only when each gate has measurable evidence. Polished UI and platform expansion should not outrun the audio proof.
 
 ## Evidence already established in the research spike
